@@ -581,4 +581,41 @@ public class ZMSUtilsTest {
         assertTrue(msg.length() < 400, msg);
         assertTrue(msg.contains("... error: pattern mismatch"), msg);
     }
+
+    @Test
+    public void testValidatePolicyAssertionAssumeRoleDeny() {
+
+        Validator validator = new Validator(ZMSSchema.instance());
+
+        // assume_role with deny effect is rejected regardless of case
+
+        for (String action : new String[] { "assume_role", "ASSUME_ROLE", "Assume_Role" }) {
+            Assertion assertion = new Assertion().setAction(action).setEffect(AssertionEffect.DENY)
+                    .setResource("domain1:role.role1").setRole("domain2:role.role2");
+            try {
+                ZMSUtils.validatePolicyAssertion(validator, assertion, true, "unitTest");
+                fail();
+            } catch (ResourceException ex) {
+                assertEquals(ex.getCode(), 400);
+                assertTrue(ex.getMessage().contains("Assertion with assume_role action cannot have deny effect"));
+            }
+        }
+
+        // assume_role with allow or default (null) effect is accepted
+
+        ZMSUtils.validatePolicyAssertion(validator, new Assertion().setAction("ASSUME_ROLE")
+                .setEffect(AssertionEffect.ALLOW).setResource("domain1:role.role1")
+                .setRole("domain2:role.role2"), true, "unitTest");
+        ZMSUtils.validatePolicyAssertion(validator, new Assertion().setAction("assume_role")
+                .setResource("domain1:role.role1").setRole("domain2:role.role2"), true, "unitTest");
+
+        // other actions with deny effect are accepted
+
+        ZMSUtils.validatePolicyAssertion(validator, new Assertion().setAction("assume_role_extra")
+                .setEffect(AssertionEffect.DENY).setResource("domain1:role.role1")
+                .setRole("domain2:role.role2"), true, "unitTest");
+        ZMSUtils.validatePolicyAssertion(validator, new Assertion().setAction("update")
+                .setEffect(AssertionEffect.DENY).setResource("domain1:resource1")
+                .setRole("domain2:role.role2"), true, "unitTest");
+    }
 }
