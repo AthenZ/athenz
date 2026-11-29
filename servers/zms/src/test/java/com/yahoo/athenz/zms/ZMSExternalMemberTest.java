@@ -851,10 +851,22 @@ public class ZMSExternalMemberTest {
         assertEquals(rsrcAccess.getPrincipal(), externalMember);
         assertEquals(rsrcAccess.getAssertions().size(), 2);
 
-        // get resource access list for the external member with READ action
+        // the policies were not case-sensitive so the actions were stored
+        // in lower case. Since the READ action includes upper case characters,
+        // it's matched case-sensitively and must not return any assertions
 
         resourceAccessList = zmsImpl.getResourceAccessList(ctx,
                 externalMember, "READ", null);
+        assertNotNull(resourceAccessList);
+
+        resources = resourceAccessList.getResources();
+        assertEquals(resources.size(), 1);
+        assertTrue(resources.get(0).getAssertions().isEmpty());
+
+        // get resource access list for the external member with read action
+
+        resourceAccessList = zmsImpl.getResourceAccessList(ctx,
+                externalMember, "read", null);
         assertNotNull(resourceAccessList);
 
         resources = resourceAccessList.getResources();
@@ -865,10 +877,10 @@ public class ZMSExternalMemberTest {
         assertEquals(rsrcAccess.getAssertions().get(0).getAction(), "read");
         assertEquals(rsrcAccess.getAssertions().get(0).getResource(), domainName + ":data");
 
-        // get resource access list for the external member with WRITE action
+        // get resource access list for the external member with write action
 
         resourceAccessList = zmsImpl.getResourceAccessList(ctx,
-                externalMember, "WRITE", null);
+                externalMember, "write", null);
         assertNotNull(resourceAccessList);
 
         resources = resourceAccessList.getResources();
@@ -881,7 +893,7 @@ public class ZMSExternalMemberTest {
         // get resource access list with an action the external member has no access to
 
         resourceAccessList = zmsImpl.getResourceAccessList(ctx,
-                externalMember, "DELETE", null);
+                externalMember, "delete", null);
         assertNotNull(resourceAccessList);
 
         resources = resourceAccessList.getResources();

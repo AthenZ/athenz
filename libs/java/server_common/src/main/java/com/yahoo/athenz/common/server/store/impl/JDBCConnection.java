@@ -406,9 +406,10 @@ public class JDBCConnection implements ObjectStoreConnection {
             + " JOIN assertion a ON a.policy_id=p.policy_id AND a.role=r.name";
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION = " AND a.action=?;";
     // the first comparison uses the case-insensitive collation so the index can be used
-    // and the second one enforces the exact case match
+    // and the second one enforces the exact case match. The column must be cast as well
+    // since otherwise MySQL merges both equality conditions and ignores the binary one
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION_CASE_SENSITIVE =
-            " AND a.action=? AND a.action=CAST(? AS BINARY);";
+            " AND a.action=? AND CAST(a.action AS BINARY)=CAST(? AS BINARY);";
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION = " AND a.action!='assume_role';";
     private static final String SQL_GET_QUOTA = "SELECT * FROM quota WHERE domain_id=?;";
     private static final String SQL_INSERT_QUOTA = "INSERT INTO quota (domain_id, role, role_member, "

@@ -4986,7 +4986,7 @@ public class JDBCConnectionTest {
         assertEquals(assertions.get(0).getCaseSensitive(), Boolean.TRUE);
 
         Mockito.verify(mockConn, times(1)).prepareStatement(
-                ArgumentMatchers.endsWith(" AND a.action=? AND a.action=CAST(? AS BINARY);"));
+                ArgumentMatchers.endsWith(" AND a.action=? AND CAST(a.action AS BINARY)=CAST(? AS BINARY);"));
         Mockito.verify(mockPrepStmt, times(1)).setString(5, "Read");
         Mockito.verify(mockPrepStmt, times(1)).setString(6, "Read");
 
