@@ -366,43 +366,46 @@ public class JDBCConnection implements ObjectStoreConnection {
     private static final String SQL_LIST_POLICY_REFERENCING_ROLE = "SELECT name FROM policy "
             + "JOIN assertion ON policy.policy_id=assertion.policy_id "
             + "WHERE policy.domain_id=? AND assertion.role=?;";
-    private static final String SQL_LIST_ROLE_ASSERTIONS = "SELECT assertion.role, assertion.resource, "
-            + "assertion.action, assertion.effect, assertion.case_sensitive, assertion.assertion_id, policy.domain_id, domain.name FROM assertion "
-            + "JOIN policy ON assertion.policy_id=policy.policy_id "
-            + "JOIN domain ON policy.domain_id=domain.domain_id";
-    private static final String SQL_LIST_ROLE_ASSERTION_QUERY_ACTION = " WHERE assertion.action=?;";
-    private static final String SQL_LIST_ROLE_ASSERTION_NO_ACTION = " WHERE assertion.action!='assume_role';";
-    private static final String SQL_LIST_ROLE_PRINCIPALS = "SELECT role.domain_id, role.name AS role_name FROM principal "
-            + "JOIN role_member ON principal.principal_id=role_member.principal_id "
-            + "JOIN role ON role_member.role_id=role.role_id WHERE principal.name=? "
-            + "AND principal.system_suspended=0 AND role_member.system_disabled=0 "
-            + "AND (role_member.expiration IS NULL OR role_member.expiration > CURRENT_TIME);";
-    private static final String SQL_LIST_ROLE_GROUP_PRINCIPALS = "SELECT principal.name, role.domain_id, "
-            + "role.name AS role_name FROM principal "
-            + "JOIN role_member ON principal.principal_id=role_member.principal_id "
-            + "JOIN role ON role_member.role_id=role.role_id WHERE principal.name LIKE '%:group.%' "
-            + "AND principal.system_suspended=0 AND role_member.system_disabled=0 "
-            + "AND (role_member.expiration IS NULL OR role_member.expiration > CURRENT_TIME);";
-    private static final String SQL_LIST_GROUP_FOR_PRINCIPAL = "SELECT principal_group.name, domain.name AS domain_name "
-            + "FROM principal_group_member  JOIN principal_group ON principal_group.group_id=principal_group_member.group_id "
-            + "JOIN domain ON domain.domain_id=principal_group.domain_id JOIN principal ON principal.principal_id=principal_group_member.principal_id "
-            + "WHERE principal.name=? AND principal.system_suspended=0 AND principal_group_member.system_disabled=0 "
-            + "AND (principal_group_member.expiration IS NULL OR principal_group_member.expiration > CURRENT_TIME);";
-    private static final String SQL_LIST_TRUSTED_STANDARD_ROLES = "SELECT role.domain_id, role.name, "
-            + "policy.domain_id AS assert_domain_id, assertion.role FROM role "
-            + "JOIN domain ON domain.domain_id=role.domain_id "
-            + "JOIN assertion ON assertion.resource=CONCAT(domain.name, \":role.\", role.name) "
-            + "JOIN policy ON policy.policy_id=assertion.policy_id "
-            + "WHERE assertion.action='assume_role';";
-    private static final String SQL_LIST_TRUSTED_WILDCARD_ROLES = "SELECT role.domain_id, role.name, "
-            + "policy.domain_id AS assert_domain_id, assertion.role FROM role "
-            + "JOIN domain ON domain.domain_id=role.domain_id "
-            + "JOIN assertion ON assertion.resource=CONCAT(\"*:role.\", role.name) "
-            + "JOIN policy ON policy.policy_id=assertion.policy_id "
-            + "WHERE assertion.action='assume_role';";
     private static final String SQL_LIST_TRUSTED_ROLES_WITH_WILDCARD = "SELECT domain.name, role.name FROM role "
             + "JOIN domain ON domain.domain_id=role.domain_id "
             + "WHERE domain.name LIKE ? AND role.name LIKE ? AND role.trust=?;";
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS = "WITH pr AS ("
+            + " SELECT principal_id FROM principal WHERE name=? AND system_suspended=0),"
+            + " member_roles AS ("
+            + " SELECT rm.role_id FROM role_member rm JOIN pr ON rm.principal_id=pr.principal_id"
+            + " WHERE rm.active=true AND rm.system_disabled=0 AND (rm.expiration IS NULL OR rm.expiration > ?)"
+            + " UNION"
+            + " SELECT rm.role_id FROM principal_group_member gm"
+            + " JOIN pr ON gm.principal_id=pr.principal_id"
+            + " JOIN principal_group g ON g.group_id=gm.group_id"
+            + " JOIN domain gd ON gd.domain_id=g.domain_id"
+            + " JOIN principal gp ON gp.name=CONCAT(gd.name, ':group.', g.name)"
+            + " JOIN role_member rm ON rm.principal_id=gp.principal_id"
+            + " WHERE gm.active=true AND gm.system_disabled=0 AND (gm.expiration IS NULL OR gm.expiration > ?)"
+            + " AND gp.system_suspended=0"
+            + " AND rm.active=true AND rm.system_disabled=0 AND (rm.expiration IS NULL OR rm.expiration > ?)),"
+            + " trusted_roles AS ("
+            + " SELECT tr.role_id FROM member_roles mr"
+            + " JOIN role dr ON dr.role_id=mr.role_id AND dr.trust=''"
+            + " JOIN domain dd ON dd.domain_id=dr.domain_id"
+            + " JOIN policy dp ON dp.domain_id=dr.domain_id AND dp.active=true"
+            + " JOIN assertion da FORCE INDEX (idx_policy_role_action) ON da.policy_id=dp.policy_id AND da.role=dr.name"
+            + " AND da.action='assume_role' AND da.effect='ALLOW'"
+            + " JOIN role tr ON tr.trust=dd.name"
+            + " JOIN domain td ON td.domain_id=tr.domain_id"
+            + " WHERE CONCAT(td.name, ':role.', tr.name) LIKE"
+            + " REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(da.resource,"
+            + " '!', '!!'), '%', '!%'), '_', '!_'), '*', '%'), '?', '_') ESCAPE '!'),"
+            + " target_roles AS ("
+            + " SELECT role_id FROM member_roles UNION SELECT role_id FROM trusted_roles)"
+            + " SELECT d.name AS domain_name, r.name AS role_name, a.assertion_id, a.resource,"
+            + " a.action, a.effect, a.case_sensitive FROM target_roles t"
+            + " JOIN role r ON r.role_id=t.role_id"
+            + " JOIN domain d ON d.domain_id=r.domain_id"
+            + " JOIN policy p ON p.domain_id=r.domain_id AND p.active=true"
+            + " JOIN assertion a ON a.policy_id=p.policy_id AND a.role=r.name";
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION = " AND a.action=?;";
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION = " AND a.action!='assume_role';";
     private static final String SQL_GET_QUOTA = "SELECT * FROM quota WHERE domain_id=?;";
     private static final String SQL_INSERT_QUOTA = "INSERT INTO quota (domain_id, role, role_member, "
             + "policy, assertion, service, service_host, public_key, entity, subdomain, principal_group, principal_group_member) "
@@ -806,9 +809,6 @@ public class JDBCConnection implements ObjectStoreConnection {
             + "JOIN domain ON domain_contacts.domain_id=domain.domain_id "
             + "WHERE domain_contacts.name=?;";
     private static final String SQL_LIST_DOMAIN_CONTACTS = "SELECT type, name FROM domain_contacts WHERE domain_id=?;";
-    private static final String SQL_GET_LAST_ASSUME_ROLE_ASSERTION = "SELECT policy.modified FROM policy "
-            + " JOIN assertion ON policy.policy_id=assertion.policy_id WHERE assertion.action='assume_role' "
-            + " ORDER BY policy.modified DESC LIMIT 1";
     private static final String SQL_SET_DOMAIN_RESOURCE_OWNERSHIP = "UPDATE domain SET resource_owner=? WHERE name=?;";
     private static final String SQL_SET_ROLE_RESOURCE_OWNERSHIP = "UPDATE role SET resource_owner=? WHERE domain_id=? AND name=?;";
     private static final String SQL_SET_GROUP_RESOURCE_OWNERSHIP = "UPDATE principal_group SET resource_owner=? WHERE domain_id=? AND name=?;";
@@ -859,10 +859,6 @@ public class JDBCConnection implements ObjectStoreConnection {
     private int auditLogGroupKeepCount;
 
     private Object synchronizer = new Object();
-    private volatile static Map<String, List<String>> SERVER_TRUST_ROLES_MAP;
-    private volatile static long SERVER_TRUST_ROLES_TIMESTAMP;
-    private static final long SERVER_TRUST_ROLES_UPDATE_TIMEOUT = Long.parseLong(
-            System.getProperty(JDBCConsts.ZMS_PROP_MYSQL_SERVER_TRUST_ROLES_UPDATE_TIMEOUT, "600000"));
 
     public JDBCConnection(Connection con, boolean autoCommit) throws SQLException {
         this.con = con;
@@ -873,14 +869,6 @@ public class JDBCConnection implements ObjectStoreConnection {
 
     public void setObjectSynchronizer(Object synchronizer) {
         this.synchronizer = synchronizer;
-    }
-
-    /**
-     * Used only by the test classes to reset the server trust roles map
-     */
-    void resetTrustRolesMap() {
-        SERVER_TRUST_ROLES_MAP = null;
-        SERVER_TRUST_ROLES_TIMESTAMP = 0;
     }
 
     @Override
@@ -2731,16 +2719,6 @@ public class JDBCConnection implements ObjectStoreConnection {
         return logs;
     }
 
-    boolean parsePrincipal(String principal, StringBuilder domain, StringBuilder name) {
-        int idx = principal.lastIndexOf('.');
-        if (idx == -1 || idx == 0 || idx == principal.length() - 1) {
-            return false;
-        }
-        domain.append(principal, 0, idx);
-        name.append(principal.substring(idx + 1));
-        return true;
-    }
-
     boolean getRoleMembership(final String query, int roleId, final String member, long expiration,
             Membership membership, boolean disabledFlagCheck, final String caller) throws ServerResourceException {
 
@@ -3719,6 +3697,60 @@ public class JDBCConnection implements ObjectStoreConnection {
                     }
                     assertionConditionData.setValue(rs.getString(JDBCConsts.DB_COLUMN_VALUE));
                     assertionCondition.getConditionsMap().put(rs.getString(JDBCConsts.DB_COLUMN_KEY), assertionConditionData);
+                }
+            }
+        } catch (SQLException ex) {
+            throw sqlError(ex, caller);
+        }
+
+        return assertions;
+    }
+
+    /**
+     * Return all assertions from active policies where the given principal is
+     * included in the assertion role. The principal can be a direct member of
+     * the role, a member of a group that is a member of the role, or included
+     * through trust delegation: the role has a trust domain that has an ALLOW
+     * assume_role assertion whose resource (glob) matches the role name and
+     * whose (non-trust) role includes the principal directly or through a group.
+     * Expired, suspended and pending memberships are excluded.
+     * @param principalName name of the principal
+     * @param action optional assertion action. If not specified, all assertions
+     *               except assume_role ones are returned
+     * @return list of matching assertions with full role names
+     * @throws ServerResourceException in case of any database errors
+     */
+    public List<Assertion> listPrincipalActionAssertions(String principalName, String action)
+            throws ServerResourceException {
+
+        final String caller = "listPrincipalActionAssertions";
+
+        final boolean actionSpecified = !StringUtil.isEmpty(action);
+        final String sqlCmd = SQL_LIST_PRINCIPAL_ASSERTIONS + (actionSpecified
+                ? SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION : SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION);
+
+        List<Assertion> assertions = new ArrayList<>();
+        try (PreparedStatement ps = con.prepareStatement(sqlCmd)) {
+            Calendar cal = Calendar.getInstance(TimeZone.getTimeZone(MYSQL_SERVER_TIMEZONE));
+            java.sql.Timestamp now = new java.sql.Timestamp(System.currentTimeMillis());
+            ps.setString(1, principalName);
+            ps.setTimestamp(2, now, cal);
+            ps.setTimestamp(3, now, cal);
+            ps.setTimestamp(4, now, cal);
+            if (actionSpecified) {
+                ps.setString(5, action);
+            }
+            try (ResultSet rs = executeQuery(ps, caller)) {
+                while (rs.next()) {
+                    Assertion assertion = new Assertion();
+                    assertion.setRole(ResourceUtils.roleResourceName(rs.getString(JDBCConsts.DB_COLUMN_AS_DOMAIN_NAME),
+                            rs.getString(JDBCConsts.DB_COLUMN_AS_ROLE_NAME)));
+                    assertion.setResource(rs.getString(JDBCConsts.DB_COLUMN_RESOURCE));
+                    assertion.setAction(rs.getString(JDBCConsts.DB_COLUMN_ACTION));
+                    assertion.setEffect(AssertionEffect.valueOf(rs.getString(JDBCConsts.DB_COLUMN_EFFECT)));
+                    assertion.setCaseSensitive(nullIfDefaultValue(rs.getBoolean(JDBCConsts.DB_COLUMN_CASE_SENSITIVE), false));
+                    assertion.setId((long) rs.getInt(JDBCConsts.DB_COLUMN_ASSERT_ID));
+                    assertions.add(assertion);
                 }
             }
         } catch (SQLException ex) {
@@ -5308,246 +5340,6 @@ public class JDBCConnection implements ObjectStoreConnection {
         return getDomainId(principal.substring(0, idx)) != 0;
     }
 
-    String roleIndex(String domainId, String roleName) {
-        return domainId + ':' + roleName;
-    }
-
-    PreparedStatement prepareRoleAssertionsStatement(String action)
-            throws SQLException {
-
-        PreparedStatement ps;
-        if (!StringUtil.isEmpty(action)) {
-            ps = con.prepareStatement(SQL_LIST_ROLE_ASSERTIONS + SQL_LIST_ROLE_ASSERTION_QUERY_ACTION);
-            ps.setString(1, action);
-        } else {
-            ps = con.prepareStatement(SQL_LIST_ROLE_ASSERTIONS + SQL_LIST_ROLE_ASSERTION_NO_ACTION);
-        }
-        return ps;
-    }
-
-    Map<String, List<Assertion>> getRoleAssertions(String action, String caller) throws ServerResourceException {
-
-        Map<String, List<Assertion>> roleAssertions = new HashMap<>();
-        try (PreparedStatement ps = prepareRoleAssertionsStatement(action)) {
-            try (ResultSet rs = executeQuery(ps, caller)) {
-                while (rs.next()) {
-                    Assertion assertion = new Assertion();
-                    String domainName = rs.getString(JDBCConsts.DB_COLUMN_NAME);
-                    String roleName = rs.getString(JDBCConsts.DB_COLUMN_ROLE);
-                    assertion.setRole(ResourceUtils.roleResourceName(domainName, roleName));
-                    assertion.setResource(rs.getString(JDBCConsts.DB_COLUMN_RESOURCE));
-                    assertion.setAction(rs.getString(JDBCConsts.DB_COLUMN_ACTION));
-                    assertion.setEffect(AssertionEffect.valueOf(rs.getString(JDBCConsts.DB_COLUMN_EFFECT)));
-                    assertion.setCaseSensitive(nullIfDefaultValue(rs.getBoolean(JDBCConsts.DB_COLUMN_CASE_SENSITIVE), false));
-                    assertion.setId((long) rs.getInt(JDBCConsts.DB_COLUMN_ASSERT_ID));
-
-                    String index = roleIndex(rs.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID), roleName);
-                    List<Assertion> assertions = roleAssertions.computeIfAbsent(index, k -> new ArrayList<>());
-
-                    if (LOG.isDebugEnabled()) {
-                        LOG.debug("{}: adding assertion {} for {}", caller, assertion, index);
-                    }
-
-                    assertions.add(assertion);
-                }
-            }
-        } catch (SQLException ex) {
-            throw sqlError(ex, caller);
-        }
-
-        return roleAssertions;
-    }
-
-    Set<String> getRolePrincipals(final String principalName, final String caller) throws ServerResourceException {
-
-        // first let's find out all the roles that given principal is member of
-
-        Set<String> rolePrincipals = getRolesForPrincipal(principalName, caller);
-
-        // next let's extract all groups that the given principal is member of
-        // if the group list is not empty then we need to extract all the roles
-        // where groups are member of and include those roles that match our
-        // extracted groups in the role principals map
-
-        Set<String> groups = getGroupsForPrincipal(principalName, caller);
-        if (!groups.isEmpty()) {
-            updatePrincipalRoleGroupMembership(rolePrincipals, groups, principalName, caller);
-        }
-        return rolePrincipals;
-    }
-
-    void updatePrincipalRoleGroupMembership(Set<String> rolePrincipals, final Set<String> groups,
-            final String principalName, final String caller) throws ServerResourceException {
-
-        try (PreparedStatement ps = con.prepareStatement(SQL_LIST_ROLE_GROUP_PRINCIPALS)) {
-            try (ResultSet rs = executeQuery(ps, caller)) {
-                while (rs.next()) {
-
-                    final String groupName = rs.getString(JDBCConsts.DB_COLUMN_NAME);
-                    if (!groups.contains(groupName)) {
-                        continue;
-                    }
-
-                    final String roleName = rs.getString(JDBCConsts.DB_COLUMN_ROLE_NAME);
-                    final String index = roleIndex(rs.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID), roleName);
-
-                    if (LOG.isDebugEnabled()) {
-                        LOG.debug("{}: adding principal {} for {}", caller, principalName, index);
-                    }
-
-                    rolePrincipals.add(index);
-                }
-            }
-        } catch (SQLException ex) {
-            throw sqlError(ex, caller);
-        }
-    }
-
-    Set<String> getGroupsForPrincipal(final String principalName, final String caller) throws ServerResourceException {
-
-        Set<String> groups = new HashSet<>();
-        try (PreparedStatement ps = con.prepareStatement(SQL_LIST_GROUP_FOR_PRINCIPAL)) {
-            ps.setString(1, principalName);
-            try (ResultSet rs = executeQuery(ps, caller)) {
-                while (rs.next()) {
-                    final String groupName = rs.getString(JDBCConsts.DB_COLUMN_NAME);
-                    final String domainName = rs.getString(JDBCConsts.DB_COLUMN_DOMAIN_NAME);
-                    groups.add(ResourceUtils.groupResourceName(domainName, groupName));
-                }
-            }
-        } catch (SQLException ex) {
-            throw sqlError(ex, caller);
-        }
-
-        return groups;
-    }
-
-    Set<String> getRolesForPrincipal(final String principalName, final String caller) throws ServerResourceException {
-
-        Set<String> rolePrincipals = new HashSet<>();
-        try (PreparedStatement ps = con.prepareStatement(SQL_LIST_ROLE_PRINCIPALS)) {
-            ps.setString(1, principalName);
-            try (ResultSet rs = executeQuery(ps, caller)) {
-                while (rs.next()) {
-
-                    final String roleName = rs.getString(JDBCConsts.DB_COLUMN_ROLE_NAME);
-                    final String index = roleIndex(rs.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID), roleName);
-
-                    if (LOG.isDebugEnabled()) {
-                        LOG.debug("{}: adding principal {} for {}", caller, principalName, index);
-                    }
-
-                    rolePrincipals.add(index);
-                }
-            }
-        } catch (SQLException ex) {
-            throw sqlError(ex, caller);
-        }
-
-        return rolePrincipals;
-    }
-
-    void getTrustedSubTypeRoles(String sqlCommand, Map<String, List<String>> trustedRoles,
-            String caller) throws ServerResourceException {
-
-        try (PreparedStatement ps = con.prepareStatement(sqlCommand)) {
-            try (ResultSet rs = executeQuery(ps, caller)) {
-                while (rs.next()) {
-                    String trustDomainId = rs.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID);
-                    String trustRoleName = rs.getString(JDBCConsts.DB_COLUMN_NAME);
-                    String assertDomainId = rs.getString(JDBCConsts.DB_COLUMN_ASSERT_DOMAIN_ID);
-                    String assertRoleName = rs.getString(JDBCConsts.DB_COLUMN_ROLE);
-
-                    String index = roleIndex(assertDomainId, assertRoleName);
-                    List<String> roles = trustedRoles.computeIfAbsent(index, k -> new ArrayList<>());
-                    String tRoleName = roleIndex(trustDomainId, trustRoleName);
-                    roles.add(tRoleName);
-                }
-            }
-        } catch (SQLException ex) {
-            throw sqlError(ex, caller);
-        }
-    }
-
-    long lastTrustRoleUpdatesTimestamp() {
-
-        final String caller = "lastTrustRoleUpdatesTimestamp";
-
-        long timeStamp = 0;
-        try (PreparedStatement ps = con.prepareStatement(SQL_GET_LAST_ASSUME_ROLE_ASSERTION)) {
-            try (ResultSet rs = executeQuery(ps, caller)) {
-                if (rs.next()) {
-                    timeStamp = rs.getTimestamp(JDBCConsts.DB_COLUMN_MODIFIED).getTime();
-                }
-            }
-        } catch (SQLException ignored) {
-        }
-
-        return timeStamp;
-    }
-
-    Map<String, List<String>> getTrustedRoles(String caller) throws ServerResourceException {
-
-        // if our last timestamp has passed our timeout or our map has not been
-        // initialized, then we need to update our trust map so need for any
-        // extra timestamp checks
-
-        long now = System.currentTimeMillis();
-        if (SERVER_TRUST_ROLES_MAP == null || now - SERVER_TRUST_ROLES_TIMESTAMP > SERVER_TRUST_ROLES_UPDATE_TIMEOUT) {
-            updateTrustRolesMap(now, true, caller);
-        } else {
-
-            // we want to make sure to capture any additions right away, so we'll get
-            // the last modification timestamp of the latest policy that has an assume_role
-            // assertion
-
-            long lastTimeStamp = lastTrustRoleUpdatesTimestamp();
-            if (lastTimeStamp > SERVER_TRUST_ROLES_TIMESTAMP) {
-                updateTrustRolesMap(lastTimeStamp, false, caller);
-            }
-        }
-
-        return SERVER_TRUST_ROLES_MAP;
-    }
-
-    void updateTrustRolesMap(long lastTimeStamp, boolean timeoutUpdate, final String caller) throws ServerResourceException {
-
-        synchronized (synchronizer) {
-
-            // a couple of simple checks in case we already have a valid
-            // map to see if we can skip updating the map
-
-            if (SERVER_TRUST_ROLES_MAP != null) {
-
-                // if our last timestamp is older than the one we have
-                // then we're going to skip the update
-
-                if (SERVER_TRUST_ROLES_TIMESTAMP >= lastTimeStamp) {
-                    return;
-                }
-
-                // if this is a timeout update we're going to check if the map
-                // has already been updated by another thread while we were waiting
-
-                if (timeoutUpdate && lastTimeStamp - SERVER_TRUST_ROLES_TIMESTAMP < SERVER_TRUST_ROLES_UPDATE_TIMEOUT) {
-                    return;
-                }
-            }
-
-            Map<String, List<String>> trustedRoles = new HashMap<>();
-            getTrustedSubTypeRoles(SQL_LIST_TRUSTED_STANDARD_ROLES, trustedRoles, caller);
-            getTrustedSubTypeRoles(SQL_LIST_TRUSTED_WILDCARD_ROLES, trustedRoles, caller);
-            SERVER_TRUST_ROLES_TIMESTAMP = lastTimeStamp;
-            SERVER_TRUST_ROLES_MAP = trustedRoles;
-        }
-    }
-
-    void addRoleAssertions(List<Assertion> principalAssertions, List<Assertion> roleAssertions) {
-        if (roleAssertions != null && !roleAssertions.isEmpty()) {
-            principalAssertions.addAll(roleAssertions);
-        }
-    }
-
     ResourceAccess getResourceAccessObject(String principal, List<Assertion> assertions) {
         ResourceAccess rsrcAccess = new ResourceAccess();
         rsrcAccess.setPrincipal(principal);
@@ -5564,79 +5356,17 @@ public class JDBCConnection implements ObjectStoreConnection {
         List<ResourceAccess> resources = new ArrayList<>();
         rsrcAccessList.setResources(resources);
 
-        // first let's get the principal list that we're asked to check for
-        // since if we have no matches then we have nothing to do
+        List<Assertion> assertions = listPrincipalActionAssertions(principal, action);
 
-        Set<String> rolePrincipals = getRolePrincipals(principal, caller);
-        if (rolePrincipals.isEmpty()) {
+        // if we have no matches, then before returning an empty response
+        // let's make sure the principal has been registered in Athenz,
+        // otherwise we'll just return 404 - not found exception
 
-            // so the given principal is not available as a role member
-            // so before returning an empty response let's make sure
-            // that it has been registered in Athenz otherwise we'll
-            // just return 404 - not found exception
-
-            if (getPrincipalId(principal) == 0) {
-                throw notFoundError(caller, JDBCConsts.OBJECT_PRINCIPAL, principal);
-            }
-
-            resources.add(getResourceAccessObject(principal, null));
-            return rsrcAccessList;
+        if (assertions.isEmpty() && getPrincipalId(principal) == 0) {
+            throw notFoundError(caller, JDBCConsts.OBJECT_PRINCIPAL, principal);
         }
 
-        // now let's get the list of role assertions. if we have
-        // no matches, then we have nothing to do
-
-        Map<String, List<Assertion>> roleAssertions = getRoleAssertions(action, caller);
-        if (roleAssertions.isEmpty()) {
-            resources.add(getResourceAccessObject(principal, null));
-            return rsrcAccessList;
-        }
-
-        // finally we need to get all the trusted role maps
-
-        Map<String, List<String>> trustedRoles = getTrustedRoles(caller);
-
-        // now let's go ahead and combine all of our data together
-        // we're going to go through each principal, lookup
-        // the assertions for the role and add them to the return object
-        // if the role has no corresponding assertions, then we're going
-        // to look at the trust role map in case it's a trusted role
-
-        Map<String, List<Assertion>> principalAssertions = new HashMap<>();
-        for (String roleIndex : rolePrincipals) {
-
-            if (LOG.isDebugEnabled()) {
-                LOG.debug("{}: processing role: {}", caller, roleIndex);
-            }
-
-            List<Assertion> assertions = principalAssertions.computeIfAbsent(principal, k -> new ArrayList<>());
-
-            // retrieve the assertions for this role
-
-            addRoleAssertions(assertions, roleAssertions.get(roleIndex));
-
-            // check to see if this is a trusted role. There might be multiple
-            // roles all being mapped as trusted, so we need to process them all
-
-            List<String> mappedTrustedRoles = trustedRoles.get(roleIndex);
-            if (mappedTrustedRoles != null) {
-                for (String mappedTrustedRole : mappedTrustedRoles) {
-
-                    if (LOG.isDebugEnabled()) {
-                        LOG.debug("{}: processing trusted role: {}", caller, mappedTrustedRole);
-                    }
-
-                    addRoleAssertions(assertions, roleAssertions.get(mappedTrustedRole));
-                }
-            }
-        }
-
-        // finally we need to create resource access list objects and return
-
-        for (Map.Entry<String, List<Assertion>> entry : principalAssertions.entrySet()) {
-            resources.add(getResourceAccessObject(entry.getKey(), entry.getValue()));
-        }
-
+        resources.add(getResourceAccessObject(principal, assertions));
         return rsrcAccessList;
     }
 
