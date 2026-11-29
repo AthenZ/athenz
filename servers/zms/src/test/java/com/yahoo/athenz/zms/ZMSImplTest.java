@@ -18229,6 +18229,32 @@ public class ZMSImplTest {
     }
 
     @Test
+    public void testGetResourceAccessListActionCasePreserved() {
+
+        ZMSImpl zmsImpl = zmsTestInitializer.zmsInit();
+        DBService savedService = zmsImpl.dbService;
+
+        DBService dbService = Mockito.mock(DBService.class);
+        ResourceAccessList accessList = new ResourceAccessList();
+        when(dbService.getResourceAccessList("user.joe", "Read", null)).thenReturn(accessList);
+        when(dbService.getResourceAccessList("user.joe", "read", null)).thenReturn(accessList);
+        zmsImpl.dbService = dbService;
+
+        Authority principalAuthority = new com.yahoo.athenz.common.server.debug.DebugPrincipalAuthority();
+        Principal principal1 = principalAuthority.authenticate("v=U1;d=user;n=user1;s=signature",
+                "10.11.12.13", "GET", null);
+        ResourceContext rsrcCtx1 = zmsTestInitializer.createResourceContext(principal1);
+
+        assertSame(zmsImpl.getResourceAccessList(rsrcCtx1, "user.joe", "Read", null), accessList);
+        Mockito.verify(dbService, times(1)).getResourceAccessList("user.joe", "Read", null);
+
+        assertSame(zmsImpl.getResourceAccessList(rsrcCtx1, "user.joe", "read", null), accessList);
+        Mockito.verify(dbService, times(1)).getResourceAccessList("user.joe", "read", null);
+
+        zmsImpl.dbService = savedService;
+    }
+
+    @Test
     public void testGetResourceAccessListFailure() {
         Authority principalAuthority = new com.yahoo.athenz.common.server.debug.DebugPrincipalAuthority();
         Principal principal1 = principalAuthority.authenticate("v=U1;d=user;n=user1;s=signature",
