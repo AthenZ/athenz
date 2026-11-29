@@ -15,10 +15,13 @@
  */
 package com.yahoo.athenz.zms;
 
+import com.yahoo.athenz.common.server.store.ObjectStoreConnection;
 import com.yahoo.athenz.common.server.util.ResourceUtils;
+import com.yahoo.rdl.Timestamp;
 import org.testng.annotations.*;
 
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.testng.Assert.*;
@@ -231,6 +234,127 @@ public class ZMSResourceAccessTrustTest {
 
         for (String domainName : new String[] { PROVIDER, OTHER, TENANT }) {
             zmsImpl.deleteTopLevelDomain(ctx, domainName, auditRef, null);
+        }
+    }
+
+    @DataProvider(name = "ineligibleGroupHops")
+    public static Object[][] ineligibleGroupHops() {
+        return new Object[][] {
+                { "principal-in-group", "pending" },
+                { "principal-in-group", "expired" },
+                { "principal-in-group", "disabled" },
+                { "group-in-role", "pending" },
+                { "group-in-role", "expired" },
+                { "group-in-role", "disabled" },
+        };
+    }
+
+    @Test(dataProvider = "ineligibleGroupHops")
+    public void testGetResourceAccessListIneligibleGroupHop(final String hop, final String state)
+            throws Exception {
+
+        ZMSImpl zmsImpl = zmsTestInitializer.getZms();
+        RsrcCtxWrapper ctx = zmsTestInitializer.getMockDomRsrcCtx();
+        final String auditRef = zmsTestInitializer.getAuditRef();
+        final String admin = zmsTestInitializer.getAdminUser();
+
+        final String suffix = hop.substring(0, hop.indexOf('-')) + "-" + state;
+        final String tenant = "rsrc-hop-tenant-" + suffix;
+        final String provider = "rsrc-hop-provider-" + suffix;
+        final String groupName = ResourceUtils.groupResourceName(tenant, "devs");
+
+        // use a principal unique to this case so a failure in one case does not
+        // leak access into the other cases
+
+        final String member = "user.jane-" + suffix;
+
+        for (String domainName : new String[] { tenant, provider }) {
+            TopLevelDomain dom = zmsTestInitializer.createTopLevelDomainObject(domainName,
+                    "Test Domain", "testOrg", admin, ctx.principal().getFullName());
+            zmsImpl.postTopLevelDomain(ctx, auditRef, null, dom);
+        }
+
+        try {
+            // tenant domain: the member is in the devs group, the group is in the
+            // group-delegates role, and that role has a direct read assertion and
+            // an assume_role assertion for the provider role
+
+            Group devs = zmsTestInitializer.createGroupObject(tenant, "devs", member, null);
+            zmsImpl.putGroup(ctx, tenant, "devs", auditRef, false, null, devs);
+
+            Role groupDelegates = zmsTestInitializer.createRoleObject(tenant, "group-delegates", null,
+                    groupName, null);
+            zmsImpl.putRole(ctx, tenant, "group-delegates", auditRef, false, null, groupDelegates);
+
+            final String directRsrc = tenant + ":data-direct";
+            final String delegatedRsrc = provider + ":data-delegated";
+            putPolicy(zmsImpl, ctx, tenant, "group-policy", List.of(
+                    assertion(tenant, "group-delegates", "read", directRsrc, AssertionEffect.ALLOW, false),
+                    assertion(tenant, "group-delegates", "assume_role", provider + ":role.delegated",
+                            AssertionEffect.ALLOW, false)));
+
+            // provider domain: a role that trusts the tenant domain
+
+            Role delegated = zmsTestInitializer.createRoleObject(provider, "delegated", tenant);
+            zmsImpl.putRole(ctx, provider, "delegated", auditRef, false, null, delegated);
+            putPolicy(zmsImpl, ctx, provider, "delegated-policy", List.of(
+                    assertion(provider, "delegated", "read", delegatedRsrc, AssertionEffect.ALLOW, false)));
+
+            // with eligible memberships on both hops, both assertions are returned
+
+            assertEquals(readResources(zmsImpl, ctx, member, "read"), Set.of(directRsrc, delegatedRsrc));
+
+            // now make only the requested hop ineligible directly in the store
+
+            final Timestamp pastExpiry = Timestamp.fromMillis(System.currentTimeMillis()
+                    - TimeUnit.DAYS.toMillis(1));
+            try (ObjectStoreConnection con = zmsImpl.dbService.store.getConnection(true, true)) {
+                if (hop.equals("principal-in-group")) {
+                    switch (state) {
+                        case "pending":
+                            con.deleteGroupMember(tenant, "devs", member, admin, auditRef);
+                            con.insertGroupMember(tenant, "devs", new GroupMember().setMemberName(member)
+                                    .setApproved(false).setPendingState("ADD"), admin, auditRef);
+                            break;
+                        case "expired":
+                            con.deleteGroupMember(tenant, "devs", member, admin, auditRef);
+                            con.insertGroupMember(tenant, "devs", new GroupMember().setMemberName(member)
+                                    .setExpiration(pastExpiry), admin, auditRef);
+                            break;
+                        default:
+                            con.updateGroupMemberDisabledState(tenant, "devs", member, admin, 1, auditRef);
+                            break;
+                    }
+                } else {
+                    switch (state) {
+                        case "pending":
+                            con.deleteRoleMember(tenant, "group-delegates", groupName, admin, auditRef);
+                            con.insertRoleMember(tenant, "group-delegates", new RoleMember().setMemberName(groupName)
+                                    .setApproved(false).setPendingState("ADD"), admin, auditRef);
+                            break;
+                        case "expired":
+                            con.deleteRoleMember(tenant, "group-delegates", groupName, admin, auditRef);
+                            con.insertRoleMember(tenant, "group-delegates", new RoleMember().setMemberName(groupName)
+                                    .setExpiration(pastExpiry), admin, auditRef);
+                            break;
+                        default:
+                            con.updateRoleMemberDisabledState(tenant, "group-delegates", groupName, admin, 1,
+                                    auditRef);
+                            break;
+                    }
+                }
+            }
+
+            // neither the direct nor the delegated assertion must be returned through the group
+
+            assertTrue(readResources(zmsImpl, ctx, member, "read").isEmpty(),
+                    hop + " membership in state " + state + " must not grant access");
+            assertTrue(readResources(zmsImpl, ctx, member, null).isEmpty(),
+                    hop + " membership in state " + state + " must not grant access without action");
+        } finally {
+            for (String domainName : new String[] { provider, tenant }) {
+                zmsImpl.deleteTopLevelDomain(ctx, domainName, auditRef, null);
+            }
         }
     }
 }
