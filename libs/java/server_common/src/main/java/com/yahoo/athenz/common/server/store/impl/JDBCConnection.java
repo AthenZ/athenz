@@ -393,9 +393,9 @@ public class JDBCConnection implements ObjectStoreConnection {
             + " AND da.action='assume_role' AND da.effect='ALLOW'"
             + " JOIN role tr ON tr.trust=dd.name"
             + " JOIN domain td ON td.domain_id=tr.domain_id"
-            + " WHERE CONCAT(td.name, ':role.', tr.name) LIKE"
-            + " REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(da.resource,"
-            + " '!', '!!'), '%', '!%'), '_', '!_'), '*', '%'), '?', '_') ESCAPE '!'),"
+            + " WHERE CAST(CONCAT(td.name, ':role.', tr.name) AS BINARY) LIKE"
+            + " CAST(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(da.resource,"
+            + " '!', '!!'), '%', '!%'), '_', '!_'), '*', '%'), '?', '_') AS BINARY) ESCAPE '!'),"
             + " target_roles AS ("
             + " SELECT role_id FROM member_roles UNION SELECT role_id FROM trusted_roles)"
             + " SELECT d.name AS domain_name, r.name AS role_name, a.assertion_id, a.resource,"
@@ -405,6 +405,10 @@ public class JDBCConnection implements ObjectStoreConnection {
             + " JOIN policy p ON p.domain_id=r.domain_id AND p.active=true"
             + " JOIN assertion a ON a.policy_id=p.policy_id AND a.role=r.name";
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION = " AND a.action=?;";
+    // the first comparison uses the case-insensitive collation so the index can be used
+    // and the second one enforces the exact case match
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION_CASE_SENSITIVE =
+            " AND a.action=? AND a.action=CAST(? AS BINARY);";
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION = " AND a.action!='assume_role';";
     private static final String SQL_GET_QUOTA = "SELECT * FROM quota WHERE domain_id=?;";
     private static final String SQL_INSERT_QUOTA = "INSERT INTO quota (domain_id, role, role_member, "
@@ -3716,7 +3720,9 @@ public class JDBCConnection implements ObjectStoreConnection {
      * Expired, suspended and pending memberships are excluded.
      * @param principalName name of the principal
      * @param action optional assertion action. If not specified, all assertions
-     *               except assume_role ones are returned
+     *               except assume_role ones are returned. If the action includes
+     *               any upper case characters, it is matched case-sensitively,
+     *               otherwise case-insensitively
      * @return list of matching assertions with full role names
      * @throws ServerResourceException in case of any database errors
      */
@@ -3726,8 +3732,15 @@ public class JDBCConnection implements ObjectStoreConnection {
         final String caller = "listPrincipalActionAssertions";
 
         final boolean actionSpecified = !StringUtil.isEmpty(action);
-        final String sqlCmd = SQL_LIST_PRINCIPAL_ASSERTIONS + (actionSpecified
-                ? SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION : SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION);
+        final boolean caseSensitiveAction = actionSpecified && !action.equals(action.toLowerCase());
+        final String sqlCmd;
+        if (!actionSpecified) {
+            sqlCmd = SQL_LIST_PRINCIPAL_ASSERTIONS + SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION;
+        } else if (caseSensitiveAction) {
+            sqlCmd = SQL_LIST_PRINCIPAL_ASSERTIONS + SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION_CASE_SENSITIVE;
+        } else {
+            sqlCmd = SQL_LIST_PRINCIPAL_ASSERTIONS + SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION;
+        }
 
         List<Assertion> assertions = new ArrayList<>();
         try (PreparedStatement ps = con.prepareStatement(sqlCmd)) {
@@ -3739,6 +3752,9 @@ public class JDBCConnection implements ObjectStoreConnection {
             ps.setTimestamp(4, now, cal);
             if (actionSpecified) {
                 ps.setString(5, action);
+            }
+            if (caseSensitiveAction) {
+                ps.setString(6, action);
             }
             try (ResultSet rs = executeQuery(ps, caller)) {
                 while (rs.next()) {

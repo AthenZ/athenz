@@ -4961,6 +4961,34 @@ public class JDBCConnectionTest {
         Mockito.verify(mockPrepStmt, times(3)).setTimestamp(ArgumentMatchers.anyInt(),
                 ArgumentMatchers.any(java.sql.Timestamp.class), ArgumentMatchers.any(Calendar.class));
         Mockito.verify(mockPrepStmt, times(1)).setString(5, "read");
+        Mockito.verify(mockPrepStmt, times(0)).setString(ArgumentMatchers.eq(6), ArgumentMatchers.any());
+
+        jdbcConn.close();
+    }
+
+    @Test
+    public void testListPrincipalActionAssertionsCaseSensitiveAction() throws Exception {
+
+        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+
+        Mockito.when(mockResultSet.next()).thenReturn(true).thenReturn(false);
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_DOMAIN_NAME)).thenReturn("sports");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_ROLE_NAME)).thenReturn("readers");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_RESOURCE)).thenReturn("sports:Articles");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACTION)).thenReturn("Read");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_EFFECT)).thenReturn("ALLOW");
+        Mockito.when(mockResultSet.getBoolean(JDBCConsts.DB_COLUMN_CASE_SENSITIVE)).thenReturn(true);
+        Mockito.when(mockResultSet.getInt(JDBCConsts.DB_COLUMN_ASSERT_ID)).thenReturn(31);
+
+        List<Assertion> assertions = jdbcConn.listPrincipalActionAssertions("user.joe", "Read");
+        assertEquals(assertions.size(), 1);
+        assertEquals(assertions.get(0).getAction(), "Read");
+        assertEquals(assertions.get(0).getCaseSensitive(), Boolean.TRUE);
+
+        Mockito.verify(mockConn, times(1)).prepareStatement(
+                ArgumentMatchers.endsWith(" AND a.action=? AND a.action=CAST(? AS BINARY);"));
+        Mockito.verify(mockPrepStmt, times(1)).setString(5, "Read");
+        Mockito.verify(mockPrepStmt, times(1)).setString(6, "Read");
 
         jdbcConn.close();
     }
