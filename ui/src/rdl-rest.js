@@ -55,6 +55,41 @@ var forwardHeaders = [
     'bucket',
 ];
 
+var AUDIT_REF_HEADER = 'y-audit-ref';
+var AUDIT_REF_UTF8_PREFIX = "UTF-8''";
+
+// Encode non-ASCII Y-Audit-Ref header values per RFC 8187 (UTF-8''...) so HTTP
+// clients and servers do not strip or misinterpret characters above U+00FF.
+// Plain ASCII values are sent unchanged for full backwards compatibility.
+var _encodeAuditRefHeader = function (value) {
+    if (typeof value !== 'string') {
+        return value;
+    }
+    if (!/[^\x00-\x7f]/.test(value) && !/^utf-8''/i.test(value)) {
+        return value;
+    }
+    var cleaned = value.replace(/[\x00-\x08\x0a-\x1f\x7f]/g, '');
+    var bytes = Buffer.from(cleaned, 'utf8');
+    var encoded = AUDIT_REF_UTF8_PREFIX;
+    for (var i = 0; i < bytes.length; i++) {
+        var b = bytes[i];
+        if (
+            (b >= 0x41 && b <= 0x5a) ||
+            (b >= 0x61 && b <= 0x7a) ||
+            (b >= 0x30 && b <= 0x39) ||
+            b === 0x2d ||
+            b === 0x2e ||
+            b === 0x5f ||
+            b === 0x7e
+        ) {
+            encoded += String.fromCharCode(b);
+        } else {
+            encoded += '%' + b.toString(16).toUpperCase().padStart(2, '0');
+        }
+    }
+    return encoded;
+};
+
 var _isSuccessResponseCode = function (responseCode) {
     return responseCode && responseCode >= 200 && responseCode < 300;
 };
@@ -131,7 +166,11 @@ var _normalizeParts = function (route, data) {
             var value = data[name];
             if (value) {
                 if (item.header) {
-                    options.headers[item.header.toLowerCase()] = value;
+                    var headerName = item.header.toLowerCase();
+                    options.headers[headerName] =
+                        headerName === AUDIT_REF_HEADER
+                            ? _encodeAuditRefHeader(value)
+                            : value;
                     delete data[name];
                 }
                 if (item.queryParam) {
