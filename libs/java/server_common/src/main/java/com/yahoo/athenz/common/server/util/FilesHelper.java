@@ -44,6 +44,11 @@ public class FilesHelper {
                 StandardCopyOption.REPLACE_EXISTING);
     }
 
+    public Path copy(File source, File target) throws IOException {
+        return Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.COPY_ATTRIBUTES);
+    }
+
     public void createEmptyFile(File file) throws IOException {
         new FileOutputStream(file).close();
         //noinspection ResultOfMethodCallIgnored

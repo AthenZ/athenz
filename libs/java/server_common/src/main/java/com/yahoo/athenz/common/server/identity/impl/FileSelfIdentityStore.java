@@ -44,7 +44,9 @@ import java.util.Set;
  *   zts.cert.pem - certificate as returned by the cert signer (the leaf
  *                  certificate optionally followed by its intermediates)
  *   ca.cert.pem  - CA certificate bundle (only if available)
- * Each file is replaced atomically.
+ * Each file is replaced atomically. All new files are prepared before any
+ * of them is replaced and if the certificate cannot be replaced, the
+ * previous key is restored so the key and certificate always match.
  */
 public class FileSelfIdentityStore implements SelfIdentityStore {
 
@@ -55,6 +57,8 @@ public class FileSelfIdentityStore implements SelfIdentityStore {
     static final String KEY_FILE_NAME     = "zts.key.pem";
     static final String CERT_FILE_NAME    = "zts.cert.pem";
     static final String CA_CERT_FILE_NAME = "ca.cert.pem";
+
+    static final String KEY_BACKUP_FILE_NAME = "." + KEY_FILE_NAME + ".bak";
 
     private static final Set<PosixFilePermission> DIR_PERMISSIONS = EnumSet.of(PosixFilePermission.OWNER_READ,
             PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE);
@@ -95,13 +99,27 @@ public class FileSelfIdentityStore implements SelfIdentityStore {
             List<X509Certificate> caCertificates) throws ServerResourceException {
 
         try {
-            writeFile(KEY_FILE_NAME, toPkcs8Pem(privateKey), PRIVATE_FILE_PERMISSIONS);
-            writeFile(CERT_FILE_NAME, toPem(certificateChain), PUBLIC_FILE_PERMISSIONS);
+            // prepare all the new files before replacing any of them so that
+            // a failure here does not touch the currently published files
+
+            writeTempFile(KEY_FILE_NAME, toPkcs8Pem(privateKey), PRIVATE_FILE_PERMISSIONS);
+            writeTempFile(CERT_FILE_NAME, toPem(certificateChain), PUBLIC_FILE_PERMISSIONS);
             if (caCertificates != null && !caCertificates.isEmpty()) {
-                writeFile(CA_CERT_FILE_NAME, toPem(caCertificates), PUBLIC_FILE_PERMISSIONS);
+                writeTempFile(CA_CERT_FILE_NAME, toPem(caCertificates), PUBLIC_FILE_PERMISSIONS);
+
+                // the ca bundle is independent of the key pair, so it is replaced
+                // first and a failure leaves the key and certificate untouched
+
+                replaceFile(CA_CERT_FILE_NAME);
             }
+            replaceKeyAndCert();
         } catch (IOException ex) {
             throw error("unable to write self identity files: " + ex.getMessage());
+        } finally {
+            deleteQuietly(tempFile(KEY_FILE_NAME));
+            deleteQuietly(tempFile(CERT_FILE_NAME));
+            deleteQuietly(tempFile(CA_CERT_FILE_NAME));
+            deleteQuietly(new File(identityDir, KEY_BACKUP_FILE_NAME));
         }
     }
 
@@ -121,16 +139,72 @@ public class FileSelfIdentityStore implements SelfIdentityStore {
         return writer.toString();
     }
 
-    void writeFile(final String fileName, final String data, Set<PosixFilePermission> perms) throws IOException {
+    void writeTempFile(final String fileName, final String data, Set<PosixFilePermission> perms)
+            throws IOException {
 
-        // write into a temporary file with the final permissions first and
-        // then atomically replace the target so readers never see partial data
+        // write into a temporary file with the final permissions first so that
+        // the target can be replaced atomically and readers never see partial data
 
-        final File tempFile = new File(identityDir, "." + fileName + ".tmp");
+        final File tempFile = tempFile(fileName);
         filesHelper.createEmptyFile(tempFile);
         filesHelper.setPosixFilePermissions(tempFile, perms);
         filesHelper.write(tempFile, data.getBytes(StandardCharsets.UTF_8));
-        filesHelper.move(tempFile, new File(identityDir, fileName));
+    }
+
+    void replaceFile(final String fileName) throws IOException {
+        filesHelper.move(tempFile(fileName), new File(identityDir, fileName));
+    }
+
+    void replaceKeyAndCert() throws IOException {
+
+        // the key and certificate must be used as a pair, so we back up the
+        // current key and restore it if the certificate cannot be replaced
+
+        final File keyFile = new File(identityDir, KEY_FILE_NAME);
+        final File keyBackupFile = new File(identityDir, KEY_BACKUP_FILE_NAME);
+        final boolean keyBackedUp = keyFile.exists();
+        if (keyBackedUp) {
+            filesHelper.copy(keyFile, keyBackupFile);
+        }
+
+        replaceFile(KEY_FILE_NAME);
+        try {
+            replaceFile(CERT_FILE_NAME);
+        } catch (IOException ex) {
+            restoreKey(keyFile, keyBackedUp ? keyBackupFile : null);
+            throw ex;
+        }
+    }
+
+    void restoreKey(final File keyFile, final File keyBackupFile) {
+
+        // without a previous key there is no certificate for the new key
+        // either, so we remove the new key
+
+        try {
+            if (keyBackupFile != null) {
+                filesHelper.move(keyBackupFile, keyFile);
+            } else {
+                filesHelper.delete(keyFile);
+            }
+        } catch (IOException ex) {
+            LOGGER.error("FileSelfIdentityStore: unable to restore {}: {}", keyFile.getPath(), ex.getMessage());
+        }
+    }
+
+    File tempFile(final String fileName) {
+        return new File(identityDir, "." + fileName + ".tmp");
+    }
+
+    void deleteQuietly(final File file) {
+        if (!file.exists()) {
+            return;
+        }
+        try {
+            filesHelper.delete(file);
+        } catch (IOException ex) {
+            LOGGER.warn("FileSelfIdentityStore: unable to delete {}: {}", file.getPath(), ex.getMessage());
+        }
     }
 
     private static ServerResourceException error(final String message) {
