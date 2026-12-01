@@ -105,7 +105,7 @@
     <kubernetes-client.version>28.0.0</kubernetes-client.version>
     <logback.client.version>1.2.13</logback.client.version>
     <logback.server.version>1.6.8</logback.server.version>
-    <mock.server.version>9.4.0</mock.server.version>
+    <mock.server.version>5.15.0</mock.server.version>
     <mockito.version>5.25.0</mockito.version>
     <mysql.connector.version>9.7.0</mysql.connector.version>
     <nimbus.jose.version>10.11</nimbus.jose.version>
