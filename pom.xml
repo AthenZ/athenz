@@ -69,12 +69,12 @@
     <angus.mail.version>2.0.5</angus.mail.version>
     <apache.httpclient.version>5.6.5</apache.httpclient.version>
     <apache.httpclient4.version>4.5.14</apache.httpclient4.version>
-    <apache.httpcore.version>5.4.4</apache.httpcore.version>
+    <apache.httpcore.version>5.5</apache.httpcore.version>
     <aws.version>1.12.797</aws.version>
-    <aws2.version>2.59.2</aws2.version>
+    <aws2.version>2.59.14</aws2.version>
     <aws.dynamodb.local.version>2.6.1</aws.dynamodb.local.version>
-    <aws.rolesanywhere.plugin.version>1.0.0</aws.rolesanywhere.plugin.version>
-    <aws.secretmanager.version>2.1.3</aws.secretmanager.version>
+    <aws.rolesanywhere.plugin.version>1.1.0</aws.rolesanywhere.plugin.version>
+    <aws.secretmanager.version>3.0.0</aws.secretmanager.version>
     <bouncycastle.version>1.87</bouncycastle.version>
     <commons.codec.version>1.23.0</commons.codec.version>
     <commons.daemon.version>1.6.1</commons.daemon.version>
@@ -85,7 +85,7 @@
     <ehcache.version>3.11.1</ehcache.version>
     <freemarker.version>2.3.35</freemarker.version>
     <gcp.api-client.version>2.9.2</gcp.api-client.version>
-    <gcp.bom.version>26.93.0</gcp.bom.version>
+    <gcp.bom.version>26.94.0</gcp.bom.version>
     <guava.version>33.8.0-jre</guava.version>
     <hamcrest.version>3.0</hamcrest.version>
     <hamcrest.json.version>0.3</hamcrest.json.version>
@@ -104,22 +104,22 @@
     <jna.version>5.19.1</jna.version>
     <kubernetes-client.version>28.0.0</kubernetes-client.version>
     <logback.client.version>1.2.13</logback.client.version>
-    <logback.server.version>1.6.7</logback.server.version>
-    <mock.server.version>5.15.0</mock.server.version>
-    <mockito.version>5.24.0</mockito.version>
+    <logback.server.version>1.6.8</logback.server.version>
+    <mock.server.version>9.4.0</mock.server.version>
+    <mockito.version>5.25.0</mockito.version>
     <mysql.connector.version>9.7.0</mysql.connector.version>
-    <nimbus.jose.version>10.10</nimbus.jose.version>
+    <nimbus.jose.version>10.11</nimbus.jose.version>
     <okhttp3.mockwebserver.version>5.5.1</okhttp3.mockwebserver.version>
     <opentelemetry.version>1.68.0</opentelemetry.version>
     <pam4j.version>1.11</pam4j.version>
     <protobuf.java.version>4.36.2</protobuf.java.version>
     <pulsar.client.version>4.2.5</pulsar.client.version>
     <rdl.version>1.5.4</rdl.version>
-    <slack.client.version>1.55.0</slack.client.version>
+    <slack.client.version>1.56.0</slack.client.version>
     <slf4j.client.version>1.7.36</slf4j.client.version>
     <slf4j.server.version>2.0.20</slf4j.server.version>
     <sqlite4java.version>1.0.392</sqlite4java.version>
-    <swagger.version>2.2.55</swagger.version>
+    <swagger.version>2.2.56</swagger.version>
     <testcontainers.version>1.21.4</testcontainers.version>
     <testng.version>7.12.0</testng.version>
     <uuid.version>5.2.0</uuid.version>
@@ -128,7 +128,7 @@
     <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
     <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
     <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
-    <maven-exec-plugin.version>3.7.0</maven-exec-plugin.version>
+    <maven-exec-plugin.version>3.8.0</maven-exec-plugin.version>
     <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
     <maven-install-plugin.version>3.2.0</maven-install-plugin.version>
     <maven-jacoco-plugin.version>0.8.16</maven-jacoco-plugin.version>
