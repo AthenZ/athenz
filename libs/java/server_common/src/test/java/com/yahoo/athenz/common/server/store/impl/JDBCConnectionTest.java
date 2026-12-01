@@ -2147,29 +2147,6 @@ public class JDBCConnectionTest {
     }
 
     @Test
-    public void testParseRoleMember() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        StringBuilder domain = new StringBuilder(512);
-        StringBuilder name = new StringBuilder(512);
-        assertTrue(jdbcConn.parsePrincipal("user.user", domain, name));
-        assertEquals(domain.toString(), "user");
-        assertEquals(name.toString(), "user");
-
-        domain.setLength(0);
-        name.setLength(0);
-        assertTrue(jdbcConn.parsePrincipal("coretech.storage.service", domain, name));
-        assertEquals(domain.toString(), "coretech.storage");
-        assertEquals(name.toString(), "service");
-
-        assertFalse(jdbcConn.parsePrincipal(".coretech", domain, name));
-        assertFalse(jdbcConn.parsePrincipal("coretech.storage.service.", domain, name));
-        assertFalse(jdbcConn.parsePrincipal("service", domain, name));
-        assertFalse(jdbcConn.parsePrincipal("", domain, name));
-        jdbcConn.close();
-    }
-
-    @Test
     public void testInsertRoleMember() throws Exception {
 
         JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
@@ -4940,6 +4917,207 @@ public class JDBCConnectionTest {
         }
         jdbcConn.close();
     }
+
+    @Test
+    public void testListPrincipalActionAssertions() throws Exception {
+
+        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+
+        Mockito.when(mockResultSet.next()).thenReturn(true).thenReturn(true).thenReturn(false);
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_DOMAIN_NAME))
+                .thenReturn("sports").thenReturn("weather");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_ROLE_NAME))
+                .thenReturn("readers").thenReturn("trusted-role");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_RESOURCE))
+                .thenReturn("sports:articles").thenReturn("weather:forecast");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACTION)).thenReturn("read");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_EFFECT))
+                .thenReturn("ALLOW").thenReturn("DENY");
+        Mockito.when(mockResultSet.getBoolean(JDBCConsts.DB_COLUMN_CASE_SENSITIVE))
+                .thenReturn(false).thenReturn(true);
+        Mockito.when(mockResultSet.getInt(JDBCConsts.DB_COLUMN_ASSERT_ID)).thenReturn(11).thenReturn(12);
+
+        List<Assertion> assertions = jdbcConn.listPrincipalActionAssertions("user.joe", "read");
+        assertEquals(assertions.size(), 2);
+
+        Assertion assertion = assertions.get(0);
+        assertEquals(assertion.getRole(), "sports:role.readers");
+        assertEquals(assertion.getResource(), "sports:articles");
+        assertEquals(assertion.getAction(), "read");
+        assertEquals(assertion.getEffect(), AssertionEffect.ALLOW);
+        assertNull(assertion.getCaseSensitive());
+        assertEquals(assertion.getId(), Long.valueOf(11));
+
+        assertion = assertions.get(1);
+        assertEquals(assertion.getRole(), "weather:role.trusted-role");
+        assertEquals(assertion.getResource(), "weather:forecast");
+        assertEquals(assertion.getAction(), "read");
+        assertEquals(assertion.getEffect(), AssertionEffect.DENY);
+        assertEquals(assertion.getCaseSensitive(), Boolean.TRUE);
+        assertEquals(assertion.getId(), Long.valueOf(12));
+
+        Mockito.verify(mockConn, times(1)).prepareStatement(ArgumentMatchers.endsWith(" AND a.action=?;"));
+        Mockito.verify(mockPrepStmt, times(1)).setString(1, "user.joe");
+        Mockito.verify(mockPrepStmt, times(3)).setTimestamp(ArgumentMatchers.anyInt(),
+                ArgumentMatchers.any(java.sql.Timestamp.class), ArgumentMatchers.any(Calendar.class));
+        Mockito.verify(mockPrepStmt, times(1)).setString(5, "read");
+        Mockito.verify(mockPrepStmt, times(0)).setString(ArgumentMatchers.eq(6), ArgumentMatchers.any());
+
+        jdbcConn.close();
+    }
+
+    @Test
+    public void testListPrincipalActionAssertionsCaseSensitiveAction() throws Exception {
+
+        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+
+        Mockito.when(mockResultSet.next()).thenReturn(true).thenReturn(false);
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_DOMAIN_NAME)).thenReturn("sports");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_ROLE_NAME)).thenReturn("readers");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_RESOURCE)).thenReturn("sports:Articles");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACTION)).thenReturn("Read");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_EFFECT)).thenReturn("ALLOW");
+        Mockito.when(mockResultSet.getBoolean(JDBCConsts.DB_COLUMN_CASE_SENSITIVE)).thenReturn(true);
+        Mockito.when(mockResultSet.getInt(JDBCConsts.DB_COLUMN_ASSERT_ID)).thenReturn(31);
+
+        List<Assertion> assertions = jdbcConn.listPrincipalActionAssertions("user.joe", "Read");
+        assertEquals(assertions.size(), 1);
+        assertEquals(assertions.get(0).getAction(), "Read");
+        assertEquals(assertions.get(0).getCaseSensitive(), Boolean.TRUE);
+
+        Mockito.verify(mockConn, times(1)).prepareStatement(
+                ArgumentMatchers.endsWith(" AND a.action=? AND CAST(a.action AS BINARY)=CAST(? AS BINARY);"));
+        Mockito.verify(mockPrepStmt, times(1)).setString(5, "Read");
+        Mockito.verify(mockPrepStmt, times(1)).setString(6, "Read");
+
+        jdbcConn.close();
+    }
+
+    @Test
+    public void testListPrincipalActionAssertionsNoAction() throws Exception {
+
+        for (String action : new String[] { null, "" }) {
+
+            Mockito.reset(mockConn, mockPrepStmt, mockResultSet);
+            Mockito.doReturn(mockPrepStmt).when(mockConn).prepareStatement(ArgumentMatchers.isA(String.class));
+            Mockito.doReturn(mockResultSet).when(mockPrepStmt).executeQuery();
+
+            JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+
+            Mockito.when(mockResultSet.next()).thenReturn(true).thenReturn(false);
+            Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_DOMAIN_NAME)).thenReturn("sports");
+            Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_ROLE_NAME)).thenReturn("writers");
+            Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_RESOURCE)).thenReturn("sports:articles");
+            Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACTION)).thenReturn("update");
+            Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_EFFECT)).thenReturn("ALLOW");
+            Mockito.when(mockResultSet.getInt(JDBCConsts.DB_COLUMN_ASSERT_ID)).thenReturn(21);
+
+            List<Assertion> assertions = jdbcConn.listPrincipalActionAssertions("user.joe", action);
+            assertEquals(assertions.size(), 1);
+            assertEquals(assertions.get(0).getRole(), "sports:role.writers");
+            assertEquals(assertions.get(0).getAction(), "update");
+            assertEquals(assertions.get(0).getId(), Long.valueOf(21));
+
+            Mockito.verify(mockConn, times(1)).prepareStatement(
+                    ArgumentMatchers.endsWith(" AND a.action!='assume_role';"));
+            Mockito.verify(mockPrepStmt, times(1)).setString(1, "user.joe");
+            Mockito.verify(mockPrepStmt, times(0)).setString(ArgumentMatchers.eq(5), ArgumentMatchers.any());
+
+            jdbcConn.close();
+        }
+    }
+
+    @Test
+    public void testListPrincipalActionAssertionsEmpty() throws Exception {
+
+        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+        Mockito.when(mockResultSet.next()).thenReturn(false);
+
+        List<Assertion> assertions = jdbcConn.listPrincipalActionAssertions("user.unknown", "read");
+        assertTrue(assertions.isEmpty());
+
+        jdbcConn.close();
+    }
+
+    @Test
+    public void testListResourceAccess() throws Exception {
+
+        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+
+        Mockito.when(mockResultSet.next()).thenReturn(true).thenReturn(false);
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_DOMAIN_NAME)).thenReturn("sports");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_ROLE_NAME)).thenReturn("readers");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_RESOURCE)).thenReturn("sports:articles");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACTION)).thenReturn("read");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_EFFECT)).thenReturn("ALLOW");
+        Mockito.when(mockResultSet.getInt(JDBCConsts.DB_COLUMN_ASSERT_ID)).thenReturn(11);
+
+        ResourceAccessList resourceAccessList = jdbcConn.listResourceAccess("user.joe", "read", "user");
+        List<ResourceAccess> resources = resourceAccessList.getResources();
+        assertEquals(resources.size(), 1);
+        assertEquals(resources.get(0).getPrincipal(), "user.joe");
+        List<Assertion> assertions = resources.get(0).getAssertions();
+        assertEquals(assertions.size(), 1);
+        assertEquals(assertions.get(0).getRole(), "sports:role.readers");
+        assertEquals(assertions.get(0).getResource(), "sports:articles");
+        assertEquals(assertions.get(0).getId(), Long.valueOf(11));
+
+        jdbcConn.close();
+    }
+
+    @Test
+    public void testListResourceAccessNoAssertions() throws Exception {
+
+        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+
+        // no assertions, then principal id lookup returns a valid id
+
+        Mockito.when(mockResultSet.next()).thenReturn(false).thenReturn(true);
+        Mockito.when(mockResultSet.getInt(1)).thenReturn(101);
+
+        ResourceAccessList resourceAccessList = jdbcConn.listResourceAccess("user.joe", "read", "user");
+        List<ResourceAccess> resources = resourceAccessList.getResources();
+        assertEquals(resources.size(), 1);
+        assertEquals(resources.get(0).getPrincipal(), "user.joe");
+        assertTrue(resources.get(0).getAssertions().isEmpty());
+
+        jdbcConn.close();
+    }
+
+    @Test
+    public void testListResourceAccessUnknownPrincipal() throws Exception {
+
+        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+
+        // no assertions and no principal id
+
+        Mockito.when(mockResultSet.next()).thenReturn(false);
+
+        try {
+            jdbcConn.listResourceAccess("user.unknown", "read", "user");
+            fail();
+        } catch (ServerResourceException ex) {
+            assertEquals(ex.getCode(), ServerResourceException.NOT_FOUND);
+        }
+
+        jdbcConn.close();
+    }
+
+    @Test
+    public void testListPrincipalActionAssertionsException() throws Exception {
+
+        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
+        Mockito.when(mockPrepStmt.executeQuery()).thenThrow(new SQLException("failed operation", "state", 1001));
+
+        try {
+            jdbcConn.listPrincipalActionAssertions("user.joe", "read");
+            fail();
+        } catch (ServerResourceException ex) {
+            assertEquals(ex.getCode(), ServerResourceException.INTERNAL_SERVER_ERROR);
+        }
+        jdbcConn.close();
+    }
+
     @Test
     public void testListAssertionsAssertionConditionsException() throws Exception {
 
@@ -7918,203 +8096,6 @@ public class JDBCConnectionTest {
     }
 
     @Test
-    public void testRoleIndex() throws SQLException {
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        assertEquals(jdbcConn.roleIndex("101", "role1"), "101:role1");
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testPrepareRoleAssertionsStatementWithAction() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        jdbcConn.prepareRoleAssertionsStatement("create");
-        Mockito.verify(mockPrepStmt, times(1)).setString(ArgumentMatchers.eq(1), ArgumentMatchers.eq("create"));
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testPrepareRoleAssertionsStatementEmptyAction() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        jdbcConn.prepareRoleAssertionsStatement("");
-        jdbcConn.prepareRoleAssertionsStatement(null);
-        Mockito.verify(mockPrepStmt, times(0)).setString(ArgumentMatchers.isA(Integer.class), ArgumentMatchers.isA(String.class));
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testGetRoleAssertions() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-
-        Mockito.when(mockResultSet.next())
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false);
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_NAME))
-            .thenReturn("dom1")
-            .thenReturn("dom1")
-            .thenReturn("dom2");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID))
-            .thenReturn("101")
-            .thenReturn("101")
-            .thenReturn("102");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ROLE))
-            .thenReturn("role1")
-            .thenReturn("role1")
-            .thenReturn("role3");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_RESOURCE))
-            .thenReturn("resource1")
-            .thenReturn("resource2")
-            .thenReturn("resource3");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACTION))
-            .thenReturn("update");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_EFFECT))
-            .thenReturn("ALLOW");
-        Mockito.when(mockResultSet.getBoolean(JDBCConsts.DB_COLUMN_CASE_SENSITIVE))
-            .thenReturn(false)
-            .thenReturn(true)
-            .thenReturn(false);
-
-        Map<String, List<Assertion>> roleAssertions = jdbcConn.getRoleAssertions("update", "getRoleAssertions");
-        assertEquals(roleAssertions.size(), 2);
-
-        List<Assertion> assertions = roleAssertions.get("101:role1");
-        assertEquals(assertions.size(), 2);
-
-        assertEquals(assertions.get(0).getRole(), "dom1:role.role1");
-        assertEquals(assertions.get(0).getResource(), "resource1");
-        assertEquals(assertions.get(0).getAction(), "update");
-        assertEquals(assertions.get(0).getEffect().toString(), "ALLOW");
-        assertNull(assertions.get(0).getCaseSensitive());
-
-        assertEquals(assertions.get(1).getRole(), "dom1:role.role1");
-        assertEquals(assertions.get(1).getResource(), "resource2");
-        assertEquals(assertions.get(1).getAction(), "update");
-        assertEquals(assertions.get(1).getEffect().toString(), "ALLOW");
-        assertEquals(assertions.get(1).getCaseSensitive(), Boolean.TRUE);
-
-        assertions = roleAssertions.get("102:role3");
-        assertEquals(assertions.size(), 1);
-
-        assertEquals(assertions.get(0).getRole(), "dom2:role.role3");
-        assertEquals(assertions.get(0).getResource(), "resource3");
-        assertEquals(assertions.get(0).getAction(), "update");
-        assertEquals(assertions.get(0).getEffect().toString(), "ALLOW");
-
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testGetRolePrincipals() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-
-        Mockito.when(mockResultSet.next())
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false);
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_NAME))
-            .thenReturn("user.user1")
-            .thenReturn("user.user1")
-            .thenReturn("user.user1");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID))
-            .thenReturn("101")
-            .thenReturn("101")
-            .thenReturn("102");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ROLE_NAME))
-            .thenReturn("role1")
-            .thenReturn("role1")
-            .thenReturn("role3");
-
-        Set<String> rolePrincipals = jdbcConn.getRolePrincipals("user.user1", "getRolePrincipals");
-        assertEquals(rolePrincipals.size(), 2);
-
-        assertTrue(rolePrincipals.contains("101:role1"));
-        assertTrue(rolePrincipals.contains("102:role3"));
-
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testGetTrustedRoles() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        jdbcConn.resetTrustRolesMap();
-
-        Mockito.when(mockResultSet.next())
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false)
-            .thenReturn(false) // end of first call
-            .thenReturn(true)  // for timestamp lookup
-            .thenReturn(true)  // single entry returned
-            .thenReturn(false);
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_NAME))
-            .thenReturn("trole1")
-            .thenReturn("trole2")
-            .thenReturn("trole3");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID))
-            .thenReturn("101")
-            .thenReturn("102")
-            .thenReturn("103");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ROLE))
-            .thenReturn("role1")
-            .thenReturn("role1")
-            .thenReturn("role3");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ASSERT_DOMAIN_ID))
-            .thenReturn("101")
-            .thenReturn("101")
-            .thenReturn("103");
-        long now = System.currentTimeMillis();
-        Mockito.when(mockResultSet.getTimestamp(JDBCConsts.DB_COLUMN_MODIFIED))
-            .thenReturn(new java.sql.Timestamp(now + 30000));
-
-        Map<String, List<String>> trustedRoles = jdbcConn.getTrustedRoles("getTrustedRoles");
-        assertEquals(trustedRoles.size(), 2);
-
-        List<String> roles = trustedRoles.get("101:role1");
-        assertEquals(roles.size(), 2);
-
-        assertEquals(roles.get(0), "101:trole1");
-        assertEquals(roles.get(1), "102:trole2");
-
-        roles = trustedRoles.get("103:role3");
-        assertEquals(roles.size(), 1);
-
-        assertEquals(roles.get(0), "103:trole3");
-
-        trustedRoles = jdbcConn.getTrustedRoles("getTrustedRoles");
-        assertEquals(trustedRoles.size(), 1);
-
-        roles = trustedRoles.get("103:role3");
-        assertEquals(roles.size(), 1);
-
-        assertEquals(roles.get(0), "103:trole3");
-
-        // when we call the update trust map with timestamp in the past, it should return
-        // right away without making any mysql calls
-
-        jdbcConn.updateTrustRolesMap(now - 30000, false, "trustMapTest");
-
-        // second time calling the api should now give us an empty map
-        // since our values will no longer match
-
-        jdbcConn.updateTrustRolesMap(now + 60000, false, "trustMapTest");
-        assertTrue(jdbcConn.getTrustedRoles("getTrustedRoles").isEmpty());
-
-        // specifying timeout update with a second difference should not
-        // trigger an update
-
-        jdbcConn.updateTrustRolesMap(now + 60001, true, "trustMapTest");
-        jdbcConn.close();
-    }
-
-    @Test
     public void testListDomainsByCloudProviderAWS() throws Exception {
 
         JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
@@ -8225,46 +8206,6 @@ public class JDBCConnectionTest {
     }
 
     @Test
-    public void testAddRoleAssertionsEmptyList() throws SQLException {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        List<Assertion> principalAssertions = new ArrayList<>();
-
-        jdbcConn.addRoleAssertions(principalAssertions, null);
-        assertEquals(principalAssertions.size(), 0);
-
-        jdbcConn.addRoleAssertions(principalAssertions, new ArrayList<>());
-        assertEquals(principalAssertions.size(), 0);
-
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testAddRoleAssertions() throws SQLException {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        List<Assertion> principalAssertions = new ArrayList<>();
-
-        List<Assertion> roleAssertions = new ArrayList<>();
-        Assertion assertion = new Assertion().setAction("update").setResource("dom1:resource").setRole("role");
-        roleAssertions.add(assertion);
-
-        assertion = new Assertion().setAction("update").setResource("dom2:resource1").setRole("role");
-        roleAssertions.add(assertion);
-
-        assertion = new Assertion().setAction("update").setResource("resource3").setRole("role");
-        roleAssertions.add(assertion);
-
-        jdbcConn.addRoleAssertions(principalAssertions, roleAssertions);
-        assertEquals(principalAssertions.size(), 3);
-        assertEquals(principalAssertions.get(0).getResource(), "dom1:resource");
-        assertEquals(principalAssertions.get(1).getResource(), "dom2:resource1");
-        assertEquals(principalAssertions.get(2).getResource(), "resource3");
-
-        jdbcConn.close();
-    }
-
-    @Test
     public void testSqlError() throws SQLException {
 
         JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
@@ -8297,256 +8238,6 @@ public class JDBCConnectionTest {
         rEx = jdbcConn.sqlError(ex, "sqlError");
         assertEquals(rEx.getCode(), ServerResourceException.BAD_REQUEST);
         assertEquals(rEx.getMessage(), "Schema violation - data too long");
-
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testListResourceAccessNotRegisteredRolePrincipals() throws SQLException {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        jdbcConn.resetTrustRolesMap();
-
-        // no role principals
-
-        Mockito.when(mockResultSet.next())
-            .thenReturn(false);
-
-        // we must get back 404 since the user doesn't exist in system
-
-        try {
-            jdbcConn.listResourceAccess("user.user1", "update", "user");
-            fail();
-        } catch (ServerResourceException ex) {
-            assertEquals(ex.getCode(), ServerResourceException.NOT_FOUND);
-        }
-
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testListResourceAccessRegisteredRolePrincipals() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        jdbcConn.resetTrustRolesMap();
-
-        // no role principals
-
-        Mockito.when(mockResultSet.next())
-            .thenReturn(false) // no role principal return
-            .thenReturn(false) // no groups principal return
-            .thenReturn(true); // valid principal id
-        Mockito.doReturn(7).when(mockResultSet).getInt(1);
-
-        ResourceAccessList resourceAccessList = jdbcConn.listResourceAccess("user.user1", "update", "user");
-
-        // we should get an empty assertion set for the principal
-
-        List<ResourceAccess> resources = resourceAccessList.getResources();
-        assertEquals(resources.size(), 1);
-        ResourceAccess rsrcAccess = resources.get(0);
-        assertEquals(rsrcAccess.getPrincipal(), "user.user1");
-        List<Assertion> assertions = rsrcAccess.getAssertions();
-        assertTrue(assertions.isEmpty());
-
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testListResourceAccessEmptyRoleAssertions() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        jdbcConn.resetTrustRolesMap();
-
-        Mockito.when(mockResultSet.next())
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false) // up to here is role principals
-            .thenReturn(false); // we have no role assertions
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_NAME))
-            .thenReturn("user.user1")
-            .thenReturn("user.user2")
-            .thenReturn("user.user3");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID))
-            .thenReturn("101")
-            .thenReturn("101")
-            .thenReturn("102");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ROLE_NAME))
-            .thenReturn("role1")
-            .thenReturn("role1")
-            .thenReturn("role3");
-
-        ResourceAccessList resourceAccessList = jdbcConn.listResourceAccess("user.user1", "update", "user");
-
-        // we should get an empty assertion set for the principal
-
-        List<ResourceAccess> resources = resourceAccessList.getResources();
-        assertEquals(resources.size(), 1);
-        ResourceAccess rsrcAccess = resources.get(0);
-        assertEquals(rsrcAccess.getPrincipal(), "user.user1");
-        List<Assertion> assertions = rsrcAccess.getAssertions();
-        assertTrue(assertions.isEmpty());
-
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testListResourceAccess() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        jdbcConn.resetTrustRolesMap();
-
-        Mockito.when(mockResultSet.next())
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false) // up to here is role principals
-            .thenReturn(false) // no groups
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false) // up to here is role assertions
-            .thenReturn(false); // no trusted role
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_NAME))
-            .thenReturn("dom1")
-            .thenReturn("dom1")
-            .thenReturn("dom2");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID))
-            .thenReturn("101")
-            .thenReturn("101")
-            .thenReturn("102") // up to here is role principals
-            .thenReturn("101")
-            .thenReturn("101")
-            .thenReturn("102");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ROLE_NAME))
-            .thenReturn("role1")
-            .thenReturn("role2")
-            .thenReturn("role3");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ROLE))
-            .thenReturn("role1")
-            .thenReturn("role2")
-            .thenReturn("role3")
-            .thenReturn("role4");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_RESOURCE))
-            .thenReturn("resource1")
-            .thenReturn("resource2")
-            .thenReturn("resource3")
-            .thenReturn("resource4");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACTION))
-            .thenReturn("update");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_EFFECT))
-            .thenReturn("ALLOW");
-
-        ResourceAccessList resourceAccessList = jdbcConn.listResourceAccess("user.user1", "update", "user");
-        List<ResourceAccess> resources = resourceAccessList.getResources();
-        assertEquals(resources.size(), 1);
-
-        ResourceAccess rsrcAccess = resources.get(0);
-        assertEquals(rsrcAccess.getPrincipal(), "user.user1");
-
-        assertEquals(rsrcAccess.getAssertions().size(), 3);
-        Set<String> resourceStrings = new HashSet<>();
-        for (Assertion assertion : rsrcAccess.getAssertions()) {
-            resourceStrings.add(assertion.getResource());
-        }
-        assertTrue(resourceStrings.contains("resource1"));
-        assertTrue(resourceStrings.contains("resource2"));
-        assertTrue(resourceStrings.contains("resource3"));
-
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testListResourceAccessAws() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        jdbcConn.resetTrustRolesMap();
-
-        Mockito.when(mockResultSet.next())
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false) // up to here is role principals
-            .thenReturn(false) // no groups
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false) // up to here is role assertions
-            .thenReturn(true) // this is for last modified timestamp
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false) // up to here standard trusted roles
-            .thenReturn(false) // up to here wildcard trusted roles
-            .thenReturn(true)
-            .thenReturn(true)
-            .thenReturn(false); // up to here is aws domains
-        Mockito.when(mockResultSet.getTimestamp(JDBCConsts.DB_COLUMN_MODIFIED))
-            .thenReturn(new java.sql.Timestamp(1454358916));
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_NAME))
-            .thenReturn("dom1")
-            .thenReturn("dom2")
-            .thenReturn("dom3") // up to here is role assertions
-            .thenReturn("trole1")
-            .thenReturn("trole2")
-            .thenReturn("trole3") // up to here trusted roles
-            .thenReturn("dom1")
-            .thenReturn("dom2");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_DOMAIN_ID))
-            .thenReturn("101")
-            .thenReturn("102")
-            .thenReturn("103") // up to here is role principals
-            .thenReturn("101")
-            .thenReturn("102")
-            .thenReturn("103") // up to here role assertions
-            .thenReturn("101")
-            .thenReturn("102")
-            .thenReturn("103"); // up to here trusted roles
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ROLE_NAME))
-            .thenReturn("role1")
-            .thenReturn("role2")
-            .thenReturn("role3");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ROLE))
-            .thenReturn("role1")
-            .thenReturn("role2")
-            .thenReturn("role3") // up to here role assertions
-            .thenReturn("role1")
-            .thenReturn("role2")
-            .thenReturn("role3"); // up to here trusted roles
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_RESOURCE))
-            .thenReturn("dom1:role1")
-            .thenReturn("dom2:role2")
-            .thenReturn("resource3");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACTION))
-            .thenReturn("assume_aws_role");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_EFFECT))
-            .thenReturn("ALLOW");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ACCOUNT))
-            .thenReturn("12345")
-            .thenReturn("12346");
-        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_ASSERT_DOMAIN_ID))
-            .thenReturn("101")
-            .thenReturn("102")
-            .thenReturn("103");
-
-        ResourceAccessList resourceAccessList = jdbcConn.listResourceAccess("user.user1", "assume_aws_role", "user");
-        List<ResourceAccess> resources = resourceAccessList.getResources();
-        assertEquals(resources.size(), 1);
-
-        ResourceAccess rsrcAccess = resources.get(0);
-        assertEquals(rsrcAccess.getPrincipal(), "user.user1");
-
-        assertEquals(rsrcAccess.getAssertions().size(), 3);
-
-        assertEquals(rsrcAccess.getAssertions().get(0).getResource(), "resource3");
-        assertEquals(rsrcAccess.getAssertions().get(0).getRole(), "dom3:role.role3");
-
-        assertEquals(rsrcAccess.getAssertions().get(1).getResource(), "dom1:role1");
-        assertEquals(rsrcAccess.getAssertions().get(1).getRole(), "dom1:role.role1");
-
-        assertEquals(rsrcAccess.getAssertions().get(2).getResource(), "dom2:role2");
-        assertEquals(rsrcAccess.getAssertions().get(2).getRole(), "dom2:role.role2");
 
         jdbcConn.close();
     }
@@ -14990,78 +14681,6 @@ public class JDBCConnectionTest {
     }
 
     @Test
-    public void testGetTrustedSubTypeRolesException() throws SQLException {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        Mockito.when(mockPrepStmt.executeQuery()).thenThrow(new SQLException("sql error"));
-
-        try {
-            Map<String, List<String>> trustedRoles = new HashMap<>();
-            jdbcConn.getTrustedSubTypeRoles("SELECT * FROM assertion", trustedRoles, "test");
-            fail();
-        } catch (ServerResourceException ex) {
-            assertTrue(ex.getMessage().contains("sql error"));
-        }
-    }
-
-    @Test
-    public void testGetRolesForPrincipalException() throws SQLException {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        Mockito.when(mockPrepStmt.executeQuery()).thenThrow(new SQLException("sql error"));
-
-        try {
-            jdbcConn.getRolesForPrincipal("user.user1", "test");
-            fail();
-        } catch (ServerResourceException ex) {
-            assertTrue(ex.getMessage().contains("sql error"));
-        }
-    }
-
-    @Test
-    public void testGetGroupsForPrincipalException() throws SQLException {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        Mockito.when(mockPrepStmt.executeQuery()).thenThrow(new SQLException("sql error"));
-
-        try {
-            jdbcConn.getGroupsForPrincipal("user.user1", "test");
-            fail();
-        } catch (ServerResourceException ex) {
-            assertTrue(ex.getMessage().contains("sql error"));
-        }
-    }
-
-    @Test
-    public void testUpdatePrincipalRoleGroupMembershipException() throws SQLException {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        Mockito.when(mockPrepStmt.executeQuery()).thenThrow(new SQLException("sql error"));
-
-        try {
-            jdbcConn.updatePrincipalRoleGroupMembership(Collections.emptySet(), Collections.emptySet(),
-                    "user.user1", "test");
-            fail();
-        } catch (ServerResourceException ex) {
-            assertTrue(ex.getMessage().contains("sql error"));
-        }
-    }
-
-    @Test
-    public void testGetRoleAssertionsException() throws SQLException {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        Mockito.when(mockPrepStmt.executeQuery()).thenThrow(new SQLException("sql error"));
-
-        try {
-            jdbcConn.getRoleAssertions("update", "test");
-            fail();
-        } catch (ServerResourceException ex) {
-            assertTrue(ex.getMessage().contains("sql error"));
-        }
-    }
-
-    @Test
     public void testCountAssertionConditions() throws Exception {
         JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
         Mockito.when(mockResultSet.next()).thenReturn(true, false);
@@ -16988,15 +16607,6 @@ public class JDBCConnectionTest {
         } catch (Exception ex) {
             assertTrue(ex instanceof SQLException);
         }
-        jdbcConn.close();
-    }
-
-    @Test
-    public void testLastTrustRoleUpdatesTimestampException() throws Exception {
-
-        JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
-        Mockito.when(mockPrepStmt.executeQuery()).thenThrow(new SQLException("failed operation", "state", 1001));
-        assertEquals(jdbcConn.lastTrustRoleUpdatesTimestamp(), 0);
         jdbcConn.close();
     }
 
