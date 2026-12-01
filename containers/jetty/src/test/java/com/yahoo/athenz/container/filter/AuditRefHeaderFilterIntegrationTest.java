@@ -84,6 +84,9 @@ public class AuditRefHeaderFilterIntegrationTest {
         ServletHolder rawServlet = new ServletHolder(new RawHeaderServlet());
         context.addServlet(rawServlet, "/raw/*");
 
+        ServletHolder encodingServlet = new ServletHolder(new EncodingHeaderServlet());
+        context.addServlet(encodingServlet, "/raw-encoding/*");
+
         server.setHandler(context);        server.start();
         port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
     }
@@ -97,33 +100,58 @@ public class AuditRefHeaderFilterIntegrationTest {
 
     @Test
     public void testJaxRsResourceReceivesDecodedAuditRef() throws Exception {
-        String body = httpGet("/v1/audit", ENCODED);
+        String body = httpGet("/v1/audit", ENCODED, true);
         assertEquals(body, "justification (テスト)");
     }
 
     @Test
     public void testJaxRsResourceReceivesPlainAuditRefUnchanged() throws Exception {
-        String body = httpGet("/v1/audit", "added using Athenz UI 100% + ok");
+        String body = httpGet("/v1/audit", "added using Athenz UI 100% + ok", false);
         assertEquals(body, "added using Athenz UI 100% + ok");
     }
 
     @Test
     public void testMissingAuditRefPassesThrough() throws Exception {
-        String body = httpGet("/v1/audit", null);
+        String body = httpGet("/v1/audit", null, false);
         assertEquals(body, "missing");
     }
 
     @Test
     public void testServletReceivesDecodedAuditRef() throws Exception {
-        String body = httpGet("/raw", ENCODED);
+        String body = httpGet("/raw", ENCODED, true);
         assertEquals(body, "justification (テスト)");
     }
 
-    private String httpGet(String path, String auditRef) throws Exception {
+    @Test
+    public void testLegacyLiteralPrefixIsPreservedForJaxRsResource() throws Exception {
+        // a legacy client does not opt in, so a value that looks encoded is a
+        // literal audit reference and must arrive exactly as sent
+
+        String body = httpGet("/v1/audit", "UTF-8''ticket%2D123", false);
+        assertEquals(body, "UTF-8''ticket%2D123");
+    }
+
+    @Test
+    public void testLegacyLiteralPrefixIsPreservedForServlet() throws Exception {
+        String body = httpGet("/raw", "UTF-8''%41", false);
+        assertEquals(body, "UTF-8''%41");
+    }
+
+    @Test
+    public void testEncodingMarkerIsNotVisibleToApplication() throws Exception {
+        String body = httpGet("/raw-encoding", ENCODED, true);
+        assertEquals(body, "absent");
+    }
+
+    private String httpGet(String path, String auditRef, boolean encoded) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) URI
                 .create("http://127.0.0.1:" + port + path).toURL().openConnection();
         if (auditRef != null) {
             connection.setRequestProperty(AuditRefHeaderFilter.AUDIT_REF_HEADER, auditRef);
+        }
+        if (encoded) {
+            connection.setRequestProperty(AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER,
+                    AuditRefHeaderFilter.ENCODING_UTF8);
         }
         try (InputStream in = connection.getInputStream();
                 BufferedReader reader = new BufferedReader(
@@ -153,6 +181,18 @@ public class AuditRefHeaderFilterIntegrationTest {
             resp.setContentType("text/plain");
             resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
             resp.getWriter().write(value == null ? "missing" : value);
+        }
+    }
+
+    public static class EncodingHeaderServlet extends HttpServlet {
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp)
+                throws java.io.IOException {
+            String value = req.getHeader(AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER);
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            resp.getWriter().write(value == null ? "absent" : value);
         }
     }
 }

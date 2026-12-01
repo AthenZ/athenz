@@ -115,9 +115,11 @@ describe('rdl-rest', () => {
             },
             (err) => {
                 expect(err).toBeNull();
-                expect(
-                    axios.request.mock.calls[0][0].headers['y-audit-ref']
-                ).toBe('added using Athenz UI 100% + ok');
+                const headers = axios.request.mock.calls[0][0].headers;
+                expect(headers['y-audit-ref']).toBe(
+                    'added using Athenz UI 100% + ok'
+                );
+                expect(headers['y-audit-ref-encoding']).toBeUndefined();
                 done();
             }
         );
@@ -136,6 +138,16 @@ describe('rdl-rest', () => {
             "literal UTF-8'' prefix",
             "UTF-8''literal",
             "UTF-8''UTF-8%27%27literal",
+        ],
+        [
+            "literal UTF-8'' prefix with percent escapes",
+            "UTF-8''ticket%2D123",
+            "UTF-8''UTF-8%27%27ticket%252D123",
+        ],
+        [
+            "leading whitespace before literal UTF-8'' prefix",
+            " UTF-8''%41",
+            "UTF-8''%20UTF-8%27%27%2541",
         ],
         [
             'control chars stripped and tab preserved',
@@ -163,9 +175,9 @@ describe('rdl-rest', () => {
                 },
                 (err) => {
                     expect(err).toBeNull();
-                    expect(
-                        axios.request.mock.calls[0][0].headers['y-audit-ref']
-                    ).toBe(expected);
+                    const headers = axios.request.mock.calls[0][0].headers;
+                    expect(headers['y-audit-ref']).toBe(expected);
+                    expect(headers['y-audit-ref-encoding']).toBe('utf-8');
                     done();
                 }
             );
@@ -190,6 +202,9 @@ describe('rdl-rest', () => {
                 expect(
                     axios.request.mock.calls[0][0].headers['y-audit-ref']
                 ).toBe("UTF-8''UTF-8%27%27");
+                expect(
+                    axios.request.mock.calls[0][0].headers['y-audit-ref-encoding']
+                ).toBe('utf-8');
                 done();
             }
         );
@@ -213,6 +228,7 @@ describe('rdl-rest', () => {
                 expect(err).toBeNull();
                 const headers = axios.request.mock.calls[0][0].headers;
                 expect(headers['y-audit-ref']).toBe('ascii-ref');
+                expect(headers['y-audit-ref-encoding']).toBeUndefined();
                 expect(headers['athenz-resource-owner']).toBe('owner-name');
                 done();
             }

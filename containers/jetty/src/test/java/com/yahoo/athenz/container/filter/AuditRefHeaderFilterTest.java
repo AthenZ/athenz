@@ -38,6 +38,41 @@ public class AuditRefHeaderFilterTest {
 
     private static final String ENCODED_JAPANESE = "UTF-8''%E3%83%86%E3%82%B9%E3%83%88";
 
+    /*
+     * A request that opted in: the encoding marker plus whatever audit ref value.
+     */
+
+    private static HttpServletRequest optedInRequest(final String auditRefValue) {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader(anyString())).thenAnswer(invocation -> {
+            String name = invocation.getArgument(0);
+            if (AuditRefHeaderFilter.isAuditRefHeader(name)) {
+                return auditRefValue;
+            }
+            if (AuditRefHeaderFilter.isAuditRefEncodingHeader(name)) {
+                return AuditRefHeaderFilter.ENCODING_UTF8;
+            }
+            return "Authorization".equals(name) ? "Bearer token" : null;
+        });
+        return request;
+    }
+
+    /*
+     * A legacy request: no encoding marker, so nothing may be decoded.
+     */
+
+    private static HttpServletRequest legacyRequest(final String auditRefValue) {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader(anyString())).thenAnswer(invocation -> {
+            String name = invocation.getArgument(0);
+            if (AuditRefHeaderFilter.isAuditRefHeader(name)) {
+                return auditRefValue;
+            }
+            return "Authorization".equals(name) ? "Bearer token" : null;
+        });
+        return request;
+    }
+
     @Test
     public void testDecodeAuditRefUnchangedValues() {
         assertNull(AuditRefHeaderFilter.decodeAuditRef(null));
@@ -67,20 +102,10 @@ public class AuditRefHeaderFilterTest {
                 AuditRefHeaderFilter.decodeAuditRef("utf-8''%E3%83%86%E3%82%B9%E3%83%88"),
                 "テスト");
         assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''UTF-8%27%27hello"), "UTF-8''hello");
-        assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''a+b"), "UTF-8''a+b");
+        assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''a+b"), "a+b");
         assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''a%2Bb"), "a+b");
-        assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''"), "UTF-8''");
+        assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''"), "");
         assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''a%09b"), "a\tb");
-    }
-
-    @Test
-    public void testDecodeAuditRefLiteralPrefixKeepsMeaning() {
-        // a literal justification that starts with the encoding prefix but has no
-        // percent escapes is left untouched for clients that never encode
-
-        assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''literal"), "UTF-8''literal");
-        assertEquals(AuditRefHeaderFilter.decodeAuditRef("UTF-8''"), "UTF-8''");
-        assertEquals(AuditRefHeaderFilter.decodeAuditRef("utF-8''plain text"), "utF-8''plain text");
     }
 
     @Test
@@ -112,18 +137,18 @@ public class AuditRefHeaderFilterTest {
     }
 
     @Test
-    public void testFilterDecodesAuditRefHeader() throws Exception {
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getHeader(anyString())).thenAnswer(invocation -> {
-            String name = invocation.getArgument(0);
-            if (AuditRefHeaderFilter.isAuditRefHeader(name)) {
-                return ENCODED_JAPANESE;
-            }
-            return "Authorization".equals(name) ? "Bearer token" : null;
-        });
+    public void testIsAuditRefEncodingHeader() {
+        assertTrue(AuditRefHeaderFilter.isAuditRefEncodingHeader("Y-Audit-Ref-Encoding"));
+        assertTrue(AuditRefHeaderFilter.isAuditRefEncodingHeader("y-audit-ref-encoding"));
+        assertFalse(AuditRefHeaderFilter.isAuditRefEncodingHeader("Y-Audit-Ref"));
+        assertFalse(AuditRefHeaderFilter.isAuditRefEncodingHeader(null));
+    }
 
+    @Test
+    public void testOptedInRequestIsDecoded() throws Exception {
         FilterTestChain chain = new FilterTestChain();
-        new AuditRefHeaderFilter().doFilter(request, mock(ServletResponse.class), chain);
+        new AuditRefHeaderFilter().doFilter(optedInRequest(ENCODED_JAPANESE),
+                mock(ServletResponse.class), chain);
 
         assertTrue(chain.invoked);
         HttpServletRequest wrapped = (HttpServletRequest) chain.request;
@@ -134,8 +159,80 @@ public class AuditRefHeaderFilterTest {
     }
 
     @Test
+    public void testLegacyLiteralPrefixIsNotDecoded() throws Exception {
+        // clients that never opted in keep sending the exact value, even when it
+        // looks like an encoded one and contains valid percent escapes
+
+        String[] literalValues = new String[] {
+                "UTF-8''ticket%2D123",
+                "UTF-8''%41",
+                "UTF-8''literal",
+                "UTF-8''",
+                ENCODED_JAPANESE
+        };
+        for (String literal : literalValues) {
+            HttpServletRequest request = legacyRequest(literal);
+            FilterTestChain chain = new FilterTestChain();
+            new AuditRefHeaderFilter().doFilter(request, mock(ServletResponse.class), chain);
+
+            // not opted in, so the request is handed over untouched
+            assertSame(chain.request, request);
+            assertEquals(((HttpServletRequest) chain.request)
+                    .getHeader(AuditRefHeaderFilter.AUDIT_REF_HEADER), literal);
+        }
+    }
+
+    @Test
+    public void testLegacyRequestIsNotWrapped() throws Exception {
+        HttpServletRequest request = legacyRequest("UTF-8''%41");
+
+        FilterTestChain chain = new FilterTestChain();
+        new AuditRefHeaderFilter().doFilter(request, mock(ServletResponse.class), chain);
+
+        assertSame(chain.request, request);
+    }
+
+    @Test
+    public void testMarkerWithoutAuditRefIsNotWrapped() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER))
+                .thenReturn(AuditRefHeaderFilter.ENCODING_UTF8);
+        when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_HEADER)).thenReturn(null);
+
+        assertFalse(AuditRefHeaderFilter.isEncoded(request));
+
+        FilterTestChain chain = new FilterTestChain();
+        new AuditRefHeaderFilter().doFilter(request, mock(ServletResponse.class), chain);
+        assertSame(chain.request, request);
+    }
+
+    @Test
+    public void testUnsupportedEncodingMarkerIsIgnored() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER)).thenReturn("base64");
+        when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_HEADER)).thenReturn(ENCODED_JAPANESE);
+
+        assertFalse(AuditRefHeaderFilter.isEncoded(request));
+
+        FilterTestChain chain = new FilterTestChain();
+        new AuditRefHeaderFilter().doFilter(request, mock(ServletResponse.class), chain);
+        assertSame(chain.request, request);
+    }
+
+    @Test
+    public void testEncodingMarkerIsCaseInsensitiveAndTrimmed() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER)).thenReturn("  UTF-8 ");
+        when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_HEADER)).thenReturn(ENCODED_JAPANESE);
+
+        assertTrue(AuditRefHeaderFilter.isEncoded(request));
+    }
+
+    @Test
     public void testFilterDecodesAllAuditRefHeaderValues() throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER))
+                .thenReturn(AuditRefHeaderFilter.ENCODING_UTF8);
         when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_HEADER)).thenReturn(ENCODED_JAPANESE);
         when(request.getHeaders(AuditRefHeaderFilter.AUDIT_REF_HEADER)).thenReturn(
                 Collections.enumeration(List.of(ENCODED_JAPANESE, "plain ascii")));
@@ -157,14 +254,44 @@ public class AuditRefHeaderFilterTest {
     }
 
     @Test
-    public void testFilterPassesThroughWithoutAuditRefHeader() throws Exception {
+    public void testEncodingMarkerIsHiddenFromApplication() throws Exception {
+        FilterTestChain chain = new FilterTestChain();
+        new AuditRefHeaderFilter().doFilter(optedInRequest(ENCODED_JAPANESE),
+                mock(ServletResponse.class), chain);
+
+        HttpServletRequest wrapped = (HttpServletRequest) chain.request;
+        assertNull(wrapped.getHeader(AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER));
+        List<String> encodingValues = new ArrayList<>();
+        wrapped.getHeaders(AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER)
+                .asIterator().forEachRemaining(encodingValues::add);
+        assertTrue(encodingValues.isEmpty());
+    }
+
+    @Test
+    public void testEncodingMarkerRemovedFromHeaderNames() throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getHeader(AuditRefHeaderFilter.AUDIT_REF_HEADER)).thenReturn(null);
+        when(request.getHeader(anyString())).thenAnswer(invocation -> {
+            String name = invocation.getArgument(0);
+            if (AuditRefHeaderFilter.isAuditRefHeader(name)) {
+                return ENCODED_JAPANESE;
+            }
+            if (AuditRefHeaderFilter.isAuditRefEncodingHeader(name)) {
+                return AuditRefHeaderFilter.ENCODING_UTF8;
+            }
+            return null;
+        });
+        when(request.getHeaderNames()).thenReturn(Collections.enumeration(List.of(
+                AuditRefHeaderFilter.AUDIT_REF_HEADER,
+                AuditRefHeaderFilter.AUDIT_REF_ENCODING_HEADER,
+                "Authorization")));
 
         FilterTestChain chain = new FilterTestChain();
         new AuditRefHeaderFilter().doFilter(request, mock(ServletResponse.class), chain);
 
-        assertSame(chain.request, request);
+        HttpServletRequest wrapped = (HttpServletRequest) chain.request;
+        List<String> names = new ArrayList<>();
+        wrapped.getHeaderNames().asIterator().forEachRemaining(names::add);
+        assertEquals(names, List.of(AuditRefHeaderFilter.AUDIT_REF_HEADER, "Authorization"));
     }
 
     @Test
@@ -180,10 +307,19 @@ public class AuditRefHeaderFilterTest {
     @Test
     public void testFilterNullHeadersEnumeration() throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getHeaders("Y-Audit-Ref")).thenReturn(null);
+        when(request.getHeaders("/audit")).thenReturn(null);
 
         AuditRefHeaderFilter.AuditRefRequest wrapper = new AuditRefHeaderFilter.AuditRefRequest(request);
-        assertNull(wrapper.getHeaders("Y-Audit-Ref"));
+        assertNull(wrapper.getHeaders("/audit"));
+    }
+
+    @Test
+    public void testNullHeaderNames() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeaderNames()).thenReturn(null);
+
+        AuditRefHeaderFilter.AuditRefRequest wrapper = new AuditRefHeaderFilter.AuditRefRequest(request);
+        assertNull(wrapper.getHeaderNames());
     }
 
     @Test

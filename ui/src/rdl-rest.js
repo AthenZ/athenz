@@ -56,16 +56,28 @@ var forwardHeaders = [
 ];
 
 var AUDIT_REF_HEADER = 'y-audit-ref';
+var AUDIT_REF_ENCODING_HEADER = 'y-audit-ref-encoding';
+var AUDIT_REF_ENCODING_UTF8 = 'utf-8';
 var AUDIT_REF_UTF8_PREFIX = "UTF-8''";
 
 // Encode non-ASCII Y-Audit-Ref header values per RFC 8187 (UTF-8''...) so HTTP
-// clients and servers do not strip or misinterpret characters above U+00FF.
-// Plain ASCII values are sent unchanged for full backwards compatibility.
+// clients and servers do not strip or misinterpret characters above U+00FF, and
+// mark the request as encoded so the server never has to guess from the value.
+// Plain ASCII values are sent unchanged with no marker, so audit references
+// that only happen to look encoded keep their literal meaning.
+//
+// RFC 8187 encodes a literal prefix as UTF-8''UTF-8%27%27, so a value is
+// considered ambiguous only once leading whitespace is removed - header parsing
+// strips it - and the remainder starts with the reserved prefix.
+var _startsWithReservedAuditRefPrefix = function (value) {
+    return /^utf-8''/i.test(value.replace(/^[ \t]+/, ''));
+};
+
 var _encodeAuditRefHeader = function (value) {
     if (typeof value !== 'string') {
         return value;
     }
-    if (!/[^\x00-\x7f]/.test(value) && !/^utf-8''/i.test(value)) {
+    if (!/[^\x00-\x7f]/.test(value) && !_startsWithReservedAuditRefPrefix(value)) {
         return value;
     }
     var cleaned = value.replace(/[\x00-\x08\x0a-\x1f\x7f]/g, '');
@@ -167,10 +179,16 @@ var _normalizeParts = function (route, data) {
             if (value) {
                 if (item.header) {
                     var headerName = item.header.toLowerCase();
-                    options.headers[headerName] =
-                        headerName === AUDIT_REF_HEADER
-                            ? _encodeAuditRefHeader(value)
-                            : value;
+                    if (headerName === AUDIT_REF_HEADER) {
+                        var encoded = _encodeAuditRefHeader(value);
+                        options.headers[headerName] = encoded;
+                        if (encoded !== value) {
+                            options.headers[AUDIT_REF_ENCODING_HEADER] =
+                                AUDIT_REF_ENCODING_UTF8;
+                        }
+                    } else {
+                        options.headers[headerName] = value;
+                    }
                     delete data[name];
                 }
                 if (item.queryParam) {
