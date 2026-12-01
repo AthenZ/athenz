@@ -3792,9 +3792,18 @@ public class ZTSImpl implements ZTSHandler {
 
         // for user principals we're going to use the default 1 hour while for
         // service principals 12 hours as the max timeout, unless the client
-        // is explicitly asking for something smaller.
+        // is explicitly asking for something smaller. in any case, the id token
+        // must not outlive the subject token it was exchanged from.
 
-        int tokenTimeout = determineOIDCIdTokenTimeout(principalDomain, subjectPrincipal.getFullName(), null);
+        final int requestedTimeout = accessTokenRequest.getExpiryTime();
+        int tokenTimeout = determineOIDCIdTokenTimeout(principalDomain, subjectPrincipal.getFullName(),
+                requestedTimeout > 0 ? requestedTimeout : null);
+
+        final long subjectExpiryTime = subjectToken.getExpiryTime();
+        if (subjectExpiryTime <= iat) {
+            throw requestError("Subject token has expired", caller, domainName, principalDomain);
+        }
+        tokenTimeout = (int) Math.min(tokenTimeout, subjectExpiryTime - iat);
         idToken.setExpiryTime(iat + tokenTimeout);
 
         ServerPrivateKey signPrivateKey = getSignPrivateKey(accessTokenRequest.getKeyType());

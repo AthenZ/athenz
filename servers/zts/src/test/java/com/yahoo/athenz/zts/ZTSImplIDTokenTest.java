@@ -45,6 +45,7 @@ import com.yahoo.athenz.zts.cache.DataCache;
 import com.yahoo.athenz.zts.store.CloudStore;
 import com.yahoo.athenz.zts.store.DataStore;
 import com.yahoo.athenz.zts.store.MockZMSFileChangeLogStore;
+import com.yahoo.athenz.zts.token.AccessTokenRequest;
 import com.yahoo.athenz.zts.token.AccessTokenScope;
 import com.yahoo.rdl.Timestamp;
 import jakarta.servlet.http.HttpServletRequest;
@@ -778,6 +779,163 @@ public class ZTSImplIDTokenTest {
         assertNotNull(response.getId_token());
         assertEquals(response.getToken_type(), "Bearer");
         assertEquals(response.getIssued_token_type(), ZTSConsts.OAUTH_TOKEN_TYPE_ID);
+
+        ztsImpl.cloudStore.close();
+    }
+
+    // ========================
+    // Test: Expiry - requested timeout and subject token expiry bounds
+    // ========================
+
+    private AccessTokenResponse exchangeIdTokenWithExpiry(String callerDomain, String callerName,
+            String subjectName, long subjectTokenLifetime, Integer requestedExpiry) {
+
+        ZTSImpl ztsImpl = createZtsImpl();
+
+        SignedDomain signedDomain = createSignedDomain("coretech", "weather", "storage", true);
+        store.processSignedDomain(signedDomain, false);
+
+        addIdTokenExchangePolicy("coretech", callerDomain + "." + callerName, "writers");
+
+        PrivateKey ecPrivateKey = loadECPrivateKey();
+        long expiryTime = System.currentTimeMillis() / 1000 + subjectTokenLifetime;
+        String subjectToken = createIdToken(ecPrivateKey, "0", subjectName,
+                callerDomain + "." + callerName, expiryTime);
+
+        Principal principal = SimplePrincipal.create(callerDomain, callerName,
+                "v=U1;d=" + callerDomain + ";n=" + callerName + ";s=signature", 0, null);
+        ResourceContext context = createResourceContext(principal);
+
+        String tokenRequest = buildIdTokenExchangeRequest(subjectToken, "coretech.storage",
+                "coretech:role.writers");
+        if (requestedExpiry != null) {
+            tokenRequest += "&expires_in=" + requestedExpiry;
+        }
+
+        try {
+            return ztsImpl.postAccessTokenRequest(context, tokenRequest);
+        } finally {
+            ztsImpl.cloudStore.close();
+        }
+    }
+
+    private void assertIdTokenExpiry(AccessTokenResponse response, int maxExpected, int minExpected) {
+        assertNotNull(response);
+        assertNotNull(response.getId_token());
+        assertTrue(response.getExpires_in() <= maxExpected, "expires_in: " + response.getExpires_in());
+        assertTrue(response.getExpires_in() >= minExpected, "expires_in: " + response.getExpires_in());
+        try {
+            SignedJWT signedJWT = SignedJWT.parse(response.getId_token());
+            long exp = signedJWT.getJWTClaimsSet().getExpirationTime().getTime() / 1000;
+            long iat = signedJWT.getJWTClaimsSet().getIssueTime().getTime() / 1000;
+            assertEquals(exp - iat, response.getExpires_in().longValue());
+        } catch (Exception ex) {
+            fail(ex.getMessage());
+        }
+    }
+
+    @Test
+    public void testIdTokenExchangeCallerRequestsShorterTimeoutService() {
+        // service caller, requested timeout smaller than default max and subject expiry
+        AccessTokenResponse response = exchangeIdTokenWithExpiry("coretech", "weather",
+                "user_domain.user", 3600, 300);
+        assertIdTokenExpiry(response, 300, 300);
+    }
+
+    @Test
+    public void testIdTokenExchangeCallerRequestsShorterTimeoutUser() {
+        // user caller, requested timeout smaller than default max and subject expiry
+        AccessTokenResponse response = exchangeIdTokenWithExpiry("user_domain", "proxy-user1",
+                "user_domain.user", 7200, 300);
+        assertIdTokenExpiry(response, 300, 300);
+    }
+
+    @Test
+    public void testIdTokenExchangeCallerRequestsLongerTimeoutIsBounded() {
+        // requested timeout larger than the server max - it must be capped
+        // by the server max (service caller)
+        AccessTokenResponse response = exchangeIdTokenWithExpiry("coretech", "weather",
+                "user_domain.user", 10 * 24 * 3600L, Integer.MAX_VALUE);
+        AccessTokenResponse noRequest = exchangeIdTokenWithExpiry("coretech", "weather",
+                "user_domain.user", 10 * 24 * 3600L, null);
+        assertIdTokenExpiry(response, noRequest.getExpires_in(), noRequest.getExpires_in() - 5);
+        assertIdTokenExpiry(noRequest, noRequest.getExpires_in(), noRequest.getExpires_in());
+    }
+
+    @Test
+    public void testIdTokenExchangeBoundedBySubjectTokenExpiryNoRequestedTimeout() {
+        // no timeout from the caller - bounded by the subject token expiry
+        AccessTokenResponse response = exchangeIdTokenWithExpiry("coretech", "weather",
+                "user_domain.user", 120, null);
+        assertIdTokenExpiry(response, 120, 110);
+
+        response = exchangeIdTokenWithExpiry("user_domain", "proxy-user1",
+                "user_domain.user", 120, null);
+        assertIdTokenExpiry(response, 120, 110);
+    }
+
+    @Test
+    public void testIdTokenExchangeBoundedBySubjectTokenExpiryLongerRequest() {
+        // caller asks for more than the subject token has left
+        AccessTokenResponse response = exchangeIdTokenWithExpiry("coretech", "weather",
+                "user_domain.user", 120, 3000);
+        assertIdTokenExpiry(response, 120, 110);
+    }
+
+    @Test
+    public void testIdTokenExchangeRequestedShorterThanSubjectExpiry() {
+        // caller asks for less than the subject token has left - caller value wins
+        AccessTokenResponse response = exchangeIdTokenWithExpiry("coretech", "weather",
+                "user_domain.user", 3000, 60);
+        assertIdTokenExpiry(response, 60, 60);
+    }
+
+    @Test
+    public void testIdTokenExchangeInvalidRequestedTimeoutIgnored() {
+        // zero/negative values are treated as not specified
+        AccessTokenResponse zero = exchangeIdTokenWithExpiry("coretech", "weather",
+                "user_domain.user", 120, 0);
+        assertIdTokenExpiry(zero, 120, 110);
+        AccessTokenResponse negative = exchangeIdTokenWithExpiry("coretech", "weather",
+                "user_domain.user", 120, -10);
+        assertIdTokenExpiry(negative, 120, 110);
+    }
+
+    @Test
+    public void testIdTokenExchangeExpiredSubjectToken() {
+
+        ZTSImpl ztsImpl = createZtsImpl();
+
+        SignedDomain signedDomain = createSignedDomain("coretech", "weather", "storage", true);
+        store.processSignedDomain(signedDomain, false);
+
+        addIdTokenExchangePolicy("coretech", "coretech.weather", "writers");
+
+        PrivateKey ecPrivateKey = loadECPrivateKey();
+        long expiryTime = System.currentTimeMillis() / 1000 + 3600;
+        String subjectToken = createIdToken(ecPrivateKey, "0", "user_domain.user",
+                "coretech.weather", expiryTime);
+
+        Principal principal = SimplePrincipal.create("coretech", "weather",
+                "v=S1;d=coretech;n=weather;s=signature", 0, null);
+        ResourceContext context = createResourceContext(principal);
+
+        AccessTokenRequest request = new AccessTokenRequest(
+                buildIdTokenExchangeRequest(subjectToken, "coretech.storage", "coretech:role.writers"),
+                ztsImpl.tokenConfigOptions);
+
+        // the subject token expires right now and then in the past
+
+        for (long offset : new long[]{0, -60}) {
+            request.getSubjectTokenObj().setExpiryTime(System.currentTimeMillis() / 1000 + offset);
+            try {
+                ztsImpl.processIdTokenExchangeRequest(context, principal, request, "coretech", "posttokenexchange");
+                fail();
+            } catch (ResourceException ex) {
+                assertEquals(ex.getCode(), ResourceException.BAD_REQUEST);
+                assertTrue(ex.getMessage().contains("Subject token has expired"));
+            }
+        }
 
         ztsImpl.cloudStore.close();
     }
