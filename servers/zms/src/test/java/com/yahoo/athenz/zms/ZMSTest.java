@@ -25,6 +25,5 @@ public class ZMSTest {
     public void testZMS() {
         ZMS zms = new ZMS();
         assertNotNull(zms);
-        assertTrue(zms.getClasses().contains(AuditRefHeaderFilter.class));
     }
 }

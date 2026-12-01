@@ -36,4 +36,13 @@
     <filter-name>RateLimitFilter</filter-name>
     <url-pattern>/*</url-pattern>
   </filter-mapping>
+  <filter>
+    <filter-name>AuditRefHeaderFilter</filter-name>
+    <filter-class>com.yahoo.athenz.container.filter.AuditRefHeaderFilter</filter-class>
+    <async-supported>true</async-supported>
+  </filter>
+  <filter-mapping>
+    <filter-name>AuditRefHeaderFilter</filter-name>
+    <url-pattern>/*</url-pattern>
+  </filter-mapping>
 </web-app>

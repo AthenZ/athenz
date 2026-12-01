@@ -24,7 +24,6 @@ class ZMS extends ResourceConfig {
         register(JsonMappingExceptionMapper.class, 1);
         register(JsonParseExceptionMapper.class, 1);
         register(JsonProcessingExceptionMapper.class, 1);
-        register(AuditRefHeaderFilter.class);
         register(ZMSResources.class);
         register(ZMSBinder.getInstance());
         property(ServerProperties.WADL_FEATURE_DISABLE, true);
