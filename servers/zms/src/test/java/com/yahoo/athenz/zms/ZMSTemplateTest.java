@@ -1662,7 +1662,12 @@ public class ZMSTemplateTest {
         createAdminDelegation(zmsImpl, ctx, trustDomain, domainName, ctx.principal().getFullName(), auditRef);
         Policy deny = zmsTestInitializer.createPolicyObject(trustDomain, "deny-admin", "delegated-admins",
                 "assume_role", ResourceUtils.roleResourceName(domainName, "admin"), AssertionEffect.DENY);
-        zmsImpl.putPolicy(ctx, trustDomain, "deny-admin", auditRef, false, null, deny);
+
+        // assume_role deny assertions are rejected by the api so we store the
+        // policy directly to verify that any pre-existing deny data is still honored
+
+        zmsImpl.dbService.executePutPolicy(ctx, trustDomain, "deny-admin", deny, null, auditRef,
+                "unitTest", false);
 
         assertAdminReplacementError(zmsImpl, ctx, domainName, auditRef,
                 createAdminTrustTemplate(zmsImpl, trustDomain), "does not have delegated access");

@@ -592,6 +592,14 @@ public class ZMSUtils {
                     + resource, caller);
         }
 
+        // assume_role assertions are used for cross-domain trust
+        // delegation and must not have a deny effect
+
+        if (ZMSConsts.ACTION_ASSUME_ROLE.equalsIgnoreCase(action)
+                && assertion.getEffect() == AssertionEffect.DENY) {
+            throw ZMSUtils.requestError("Assertion with assume_role action cannot have deny effect", caller);
+        }
+
         // validate role name to be a compound type if requested
 
         if (validateRoleName) {

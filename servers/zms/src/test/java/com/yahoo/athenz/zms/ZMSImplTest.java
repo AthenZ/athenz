@@ -17488,6 +17488,74 @@ public class ZMSImplTest {
     }
 
     @Test
+    public void testPutAssumeRoleAssertionDenyEffect() {
+
+        ZMSImpl zmsImpl = zmsTestInitializer.getZms();
+        RsrcCtxWrapper ctx = zmsTestInitializer.getMockDomRsrcCtx();
+        final String auditRef = zmsTestInitializer.getAuditRef();
+
+        final String domainName = "put-assume-role-deny";
+        TopLevelDomain dom1 = zmsTestInitializer.createTopLevelDomainObject(domainName,
+                "Test Domain1", "testOrg", zmsTestInitializer.getAdminUser());
+        zmsImpl.postTopLevelDomain(ctx, auditRef, null, dom1);
+
+        Policy policy = zmsTestInitializer.createPolicyObject(domainName, "policy1");
+        zmsImpl.putPolicy(ctx, domainName, "policy1", auditRef, false, null, policy);
+
+        // putPolicy with assume_role deny assertion must be rejected regardless of case
+
+        for (String action : new String[] { "assume_role", "ASSUME_ROLE", "Assume_Role" }) {
+            Policy denyPolicy = zmsTestInitializer.createPolicyObject(domainName, "deny-policy", "admin",
+                    action, "target-domain:role.readers", AssertionEffect.DENY);
+            try {
+                zmsImpl.putPolicy(ctx, domainName, "deny-policy", auditRef, false, null, denyPolicy);
+                fail();
+            } catch (ResourceException ex) {
+                assertEquals(ex.getCode(), 400);
+                assertTrue(ex.getMessage().contains("Assertion with assume_role action cannot have deny effect"));
+            }
+        }
+
+        // putAssertion with assume_role deny assertion must be rejected regardless of case
+
+        for (String action : new String[] { "assume_role", "ASSUME_ROLE", "Assume_Role" }) {
+            Assertion assertion = new Assertion().setAction(action).setEffect(AssertionEffect.DENY)
+                    .setResource("target-domain:role.readers")
+                    .setRole(ResourceUtils.roleResourceName(domainName, "admin"));
+            try {
+                zmsImpl.putAssertion(ctx, domainName, "policy1", auditRef, null, assertion);
+                fail();
+            } catch (ResourceException ex) {
+                assertEquals(ex.getCode(), 400);
+                assertTrue(ex.getMessage().contains("Assertion with assume_role action cannot have deny effect"));
+            }
+        }
+
+        // assume_role with allow effect and other actions with deny effect are accepted
+
+        Assertion allowAssertion = new Assertion().setAction("ASSUME_ROLE").setEffect(AssertionEffect.ALLOW)
+                .setResource("target-domain:role.readers")
+                .setRole(ResourceUtils.roleResourceName(domainName, "admin"));
+        assertNotNull(zmsImpl.putAssertion(ctx, domainName, "policy1", auditRef, null, allowAssertion).getId());
+
+        Assertion denyUpdate = new Assertion().setAction("update").setEffect(AssertionEffect.DENY)
+                .setResource(domainName + ":resource")
+                .setRole(ResourceUtils.roleResourceName(domainName, "admin"));
+        assertNotNull(zmsImpl.putAssertion(ctx, domainName, "policy1", auditRef, null, denyUpdate).getId());
+
+        // the rejected deny-policy must not have been created
+
+        try {
+            zmsImpl.getPolicy(ctx, domainName, "deny-policy");
+            fail();
+        } catch (ResourceException ex) {
+            assertEquals(ex.getCode(), 404);
+        }
+
+        zmsImpl.deleteTopLevelDomain(ctx, domainName, auditRef, null);
+    }
+
+    @Test
     public void testPutAssertionItsRoleDoesNotExist(){
 
         ZMSImpl zmsImpl = zmsTestInitializer.getZms();
