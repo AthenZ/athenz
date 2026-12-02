@@ -55,6 +55,56 @@ var forwardHeaders = [
     'bucket',
 ];
 
+var AUDIT_REF_HEADER = 'y-audit-ref';
+var AUDIT_REF_ENCODING_HEADER = 'y-audit-ref-encoding';
+var AUDIT_REF_ENCODING_UTF8 = 'utf-8';
+var AUDIT_REF_UTF8_PREFIX = "UTF-8''";
+
+// Encode non-ASCII Y-Audit-Ref header values per RFC 8187 (UTF-8''...) so HTTP
+// clients and servers do not strip or misinterpret characters above U+00FF, and
+// mark the request as encoded so the server never has to guess from the value.
+// Plain ASCII values are sent unchanged with no marker, so audit references
+// that only happen to look encoded keep their literal meaning.
+//
+// RFC 8187 encodes a literal prefix as UTF-8''UTF-8%27%27, so a value is
+// considered ambiguous only once leading whitespace is removed - header parsing
+// strips it - and the remainder starts with the reserved prefix.
+var _startsWithReservedAuditRefPrefix = function (value) {
+    return /^utf-8''/i.test(value.replace(/^[ \t]+/, ''));
+};
+
+var _encodeAuditRefHeader = function (value) {
+    if (typeof value !== 'string') {
+        return value;
+    }
+    if (
+        !/[^\x00-\x7f]/.test(value) &&
+        !_startsWithReservedAuditRefPrefix(value)
+    ) {
+        return value;
+    }
+    var cleaned = value.replace(/[\x00-\x08\x0a-\x1f\x7f]/g, '');
+    var bytes = Buffer.from(cleaned, 'utf8');
+    var encoded = AUDIT_REF_UTF8_PREFIX;
+    for (var i = 0; i < bytes.length; i++) {
+        var b = bytes[i];
+        if (
+            (b >= 0x41 && b <= 0x5a) ||
+            (b >= 0x61 && b <= 0x7a) ||
+            (b >= 0x30 && b <= 0x39) ||
+            b === 0x2d ||
+            b === 0x2e ||
+            b === 0x5f ||
+            b === 0x7e
+        ) {
+            encoded += String.fromCharCode(b);
+        } else {
+            encoded += '%' + b.toString(16).toUpperCase().padStart(2, '0');
+        }
+    }
+    return encoded;
+};
+
 var _isSuccessResponseCode = function (responseCode) {
     return responseCode && responseCode >= 200 && responseCode < 300;
 };
@@ -131,7 +181,17 @@ var _normalizeParts = function (route, data) {
             var value = data[name];
             if (value) {
                 if (item.header) {
-                    options.headers[item.header.toLowerCase()] = value;
+                    var headerName = item.header.toLowerCase();
+                    if (headerName === AUDIT_REF_HEADER) {
+                        var encoded = _encodeAuditRefHeader(value);
+                        options.headers[headerName] = encoded;
+                        if (encoded !== value) {
+                            options.headers[AUDIT_REF_ENCODING_HEADER] =
+                                AUDIT_REF_ENCODING_UTF8;
+                        }
+                    } else {
+                        options.headers[headerName] = value;
+                    }
                     delete data[name];
                 }
                 if (item.queryParam) {
