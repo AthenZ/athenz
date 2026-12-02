@@ -85,6 +85,7 @@ public class ExternalPdpManager implements Closeable {
         try {
             pdp.initialize(contextBuilder.endpoint(config.getEndpoint()).executor(fanoutExecutor)
                     .connectTimeoutMs(config.getTimeoutMs()).readTimeoutMs(config.getTimeoutMs())
+                    .timeoutMs(config.getTimeoutMs())
                     .maxConnections(concurrency).build());
         } catch (ExternalPdpException | RuntimeException ex) {
             shutdownExecutors();

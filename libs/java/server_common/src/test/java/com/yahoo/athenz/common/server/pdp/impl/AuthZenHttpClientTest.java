@@ -58,7 +58,7 @@ public class AuthZenHttpClientTest {
     }
 
     private AuthZenHttpClient client(int maxBytes) {
-        return new AuthZenHttpClient(server.clientSslContext(), 1000, 500, 4, maxBytes);
+        return new AuthZenHttpClient(server.clientSslContext(), 5000, 500, 0, 4, maxBytes);
     }
 
     @Test
@@ -117,6 +117,25 @@ public class AuthZenHttpClientTest {
     }
 
     @Test
+    public void testTotalRequestTimeout() throws Exception {
+        // each chunk arrives well inside the read timeout, but the response never ends
+        CountDownLatch clientGone = new CountDownLatch(1);
+        server.handleStream("/trickle", "{".getBytes(StandardCharsets.UTF_8), 100, 20000, clientGone);
+        try (AuthZenHttpClient client = new AuthZenHttpClient(server.clientSslContext(), 5000, 500, 600, 4,
+                1024 * 1024)) {
+            long start = System.currentTimeMillis();
+            ExternalPdpException ex = expectThrows(ExternalPdpException.class,
+                    () -> client.postJson(server.baseUrl() + "/trickle", "{}", Collections.emptyMap()));
+            assertEquals(ex.getCode(), ExternalPdpException.Code.TIMEOUT);
+            assertTrue(System.currentTimeMillis() - start < 5000);
+            assertTrue(clientGone.await(5, TimeUnit.SECONDS));
+
+            // requests that finish in time are not affected
+            assertEquals(client.postJson(server.baseUrl() + "/ok", "{}", Collections.emptyMap()), "{\"echo\":{}}");
+        }
+    }
+
+    @Test
     public void testTimeout() {
         try (AuthZenHttpClient client = client(1024)) {
             ExternalPdpException ex = expectThrows(ExternalPdpException.class,
@@ -126,18 +145,23 @@ public class AuthZenHttpClientTest {
     }
 
     @Test
-    public void testHostnameVerification() {
-        // the certificate is only valid for localhost so connecting via the ip must fail
-        try (AuthZenHttpClient client = client(1024)) {
+    public void testHostnameVerification() throws Exception {
+        // a trusted certificate issued for another host must be rejected; the server is
+        // reached by ip so the test does not depend on how localhost resolves
+        try (TestHttpsServer other = new TestHttpsServer("pdp.example.com", new org.bouncycastle.asn1.x509.GeneralName(
+                org.bouncycastle.asn1.x509.GeneralName.dNSName, "pdp.example.com"));
+                AuthZenHttpClient client = new AuthZenHttpClient(other.clientSslContext(), 5000, 500, 0, 4, 1024)) {
+            other.handle("/ok", body -> new TestHttpsServer.Reply(200, "{}"));
             ExternalPdpException ex = expectThrows(ExternalPdpException.class,
-                    () -> client.postJson("https://127.0.0.1:" + server.port() + "/ok", "{}", Collections.emptyMap()));
+                    () -> client.postJson(other.baseUrl() + "/ok", "{}", Collections.emptyMap()));
             assertEquals(ex.getCode(), ExternalPdpException.Code.UNAVAILABLE);
+            assertTrue(ex.getCause() instanceof javax.net.ssl.SSLException, String.valueOf(ex.getCause()));
         }
     }
 
     @Test
     public void testUntrustedServer() {
-        try (AuthZenHttpClient client = new AuthZenHttpClient(null, 1000, 1000, 2, 1024)) {
+        try (AuthZenHttpClient client = new AuthZenHttpClient(null, 1000, 1000, 0, 2, 1024)) {
             ExternalPdpException ex = expectThrows(ExternalPdpException.class,
                     () -> client.postJson(server.baseUrl() + "/ok", "{}", Collections.emptyMap()));
             assertEquals(ex.getCode(), ExternalPdpException.Code.UNAVAILABLE);
@@ -172,7 +196,7 @@ public class AuthZenHttpClientTest {
                 throw new IOException("close failed");
             }
         };
-        AuthZenHttpClient client = new AuthZenHttpClient(httpClient, 1024);
+        AuthZenHttpClient client = new AuthZenHttpClient(httpClient, 0, 1024);
         assertEquals(client.getJson("https://localhost/none", Collections.emptyMap()), "");
         client.close();
     }

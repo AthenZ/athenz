@@ -33,7 +33,25 @@ public class AdditionalClaimsValidatorTest {
     }
 
     private static AdditionalClaimsValidator validator() {
+        if (System.getProperty(ExternalPdpConfig.PROP_CLAIMS_ALLOWED) == null) {
+            System.setProperty(ExternalPdpConfig.PROP_CLAIMS_ALLOWED, "*");
+        }
         return new AdditionalClaimsValidator(ExternalPdpConfig.fromSystemProperties());
+    }
+
+    @Test
+    public void testReservedNamesIgnoreCase() {
+        System.setProperty(ExternalPdpConfig.PROP_CLAIMS_STRICT, "false");
+        System.setProperty(ExternalPdpConfig.PROP_CLAIMS_RESERVED_EXTRA, "Org");
+        Map<String, Object> claims = new LinkedHashMap<>();
+        claims.put("Sub", "user.evil");
+        claims.put("SCP", "admin");
+        claims.put("Scope", "admin");
+        claims.put("org", "x");
+        claims.put("tier", "gold");
+        AdditionalClaimsValidator.Result result = validator().validate(claims);
+        assertEquals(result.getAccepted(), Map.of("tier", "gold"));
+        assertEquals(result.getRejected(), List.of("Sub", "SCP", "Scope", "org"));
     }
 
     @Test

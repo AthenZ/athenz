@@ -102,14 +102,14 @@ public class AuthZenHttpPdp implements ExternalPolicyDecisionPoint {
         final String baseUrl = stripTrailingSlash(context.getEndpoint());
         ExternalPdpSupport.requireMtlsOrLoopback(baseUri, context.getSslContext());
 
-        final int maxResponseBytes = Integer.parseInt(System.getProperty(PROP_MAX_RESPONSE_BYTES,
+        final int maxResponseBytes = Integer.parseInt(property(PROP_MAX_RESPONSE_BYTES,
                 Integer.toString(DEFAULT_MAX_RESPONSE_BYTES)));
         client = createClient(context, maxResponseBytes);
         executor = context.getExecutor();
 
         initializeAuthHeader(context.getPrivateKeyStore());
 
-        Map<String, Object> metadata = Boolean.parseBoolean(System.getProperty(PROP_DISCOVERY, "false"))
+        Map<String, Object> metadata = Boolean.parseBoolean(property(PROP_DISCOVERY, "false"))
                 ? discover(baseUrl, baseUri) : Collections.emptyMap();
 
         evaluationUrl = resolveUrl(baseUrl, PROP_EVALUATION_PATH, DEFAULT_EVALUATION_PATH,
@@ -125,7 +125,7 @@ public class AuthZenHttpPdp implements ExternalPolicyDecisionPoint {
 
     AuthZenHttpClient createClient(final ExternalPdpContext context, int maxResponseBytes) {
         return new AuthZenHttpClient(context.getSslContext(), context.getConnectTimeoutMs(),
-                context.getReadTimeoutMs(), context.getMaxConnections(), maxResponseBytes);
+                context.getReadTimeoutMs(), context.getTimeoutMs(), context.getMaxConnections(), maxResponseBytes);
     }
 
     static URI parseEndpoint(final String endpoint) throws ExternalPdpException {
@@ -196,9 +196,16 @@ public class AuthZenHttpPdp implements ExternalPolicyDecisionPoint {
         return uri.getPort() == -1 ? DEFAULT_HTTPS_PORT : uri.getPort();
     }
 
+    // a property that is present but blank is treated as unset
+
+    static String property(final String name, final String defaultValue) {
+        final String value = System.getProperty(name);
+        return value == null || value.trim().isEmpty() ? defaultValue : value.trim();
+    }
+
     static String resolveUrl(final String baseUrl, final String pathProperty, final String defaultPath,
             final Object discoveredUrl) {
-        final String path = System.getProperty(pathProperty);
+        final String path = property(pathProperty, null);
         if (path != null) {
             return baseUrl + path;
         }
@@ -207,7 +214,7 @@ public class AuthZenHttpPdp implements ExternalPolicyDecisionPoint {
 
     static boolean resolveCapability(final String property, boolean defaultValue, final Map<String, Object> metadata,
             final String metadataKey) {
-        final String value = System.getProperty(property);
+        final String value = property(property, null);
         if (value != null) {
             return Boolean.parseBoolean(value);
         }
@@ -215,9 +222,8 @@ public class AuthZenHttpPdp implements ExternalPolicyDecisionPoint {
     }
 
     void initializeAuthHeader(final PrivateKeyStore keyStore) throws ExternalPdpException {
-        authHeaderName = System.getProperty(PROP_AUTH_HEADER_NAME);
-        if (authHeaderName == null || authHeaderName.isEmpty()) {
-            authHeaderName = null;
+        authHeaderName = property(PROP_AUTH_HEADER_NAME, null);
+        if (authHeaderName == null) {
             return;
         }
         if (keyStore == null) {
@@ -227,7 +233,7 @@ public class AuthZenHttpPdp implements ExternalPolicyDecisionPoint {
         privateKeyStore = keyStore;
         authHeaderPrefix = System.getProperty(PROP_AUTH_HEADER_PREFIX, "");
         authSecretRefreshMs = TimeUnit.SECONDS.toMillis(Long.parseLong(
-                System.getProperty(PROP_AUTH_SECRET_REFRESH_SECS, "3600")));
+                property(PROP_AUTH_SECRET_REFRESH_SECS, "3600")));
         authHeaderValue = fetchAuthHeaderValue();
         if (authHeaderValue == null) {
             throw new ExternalPdpException(ExternalPdpException.Code.INTERNAL,

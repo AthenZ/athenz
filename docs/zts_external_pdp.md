@@ -63,20 +63,30 @@ The feature is **off by default**. A ZTS server without any
 
 **Not covered by the PDP** (stay on Athenz RBAC):
 
-* ID tokens (`/oauth2/auth` and ID token exchange),
+* ID tokens without role groups (`/oauth2/auth` with `openid` or a groups scope),
 * AWS temporary credentials,
+* token flows left out of `flows`,
 * read-only lookups such as `getAccess` and `getRoleAccess`. These report Athenz role
   membership, which may differ from what the PDP grants.
 
 **Disabled while the PDP is enforcing** (FILTER and AUTHORITATIVE modes):
 
 * role certificates (`POST /rolecert` and the legacy role certificate endpoint),
-* role tokens (`GET /domain/{domainName}/token`).
+* role tokens (`GET /domain/{domainName}/token`),
+* ID tokens with role groups (`/oauth2/auth` with a roles scope, and ID token
+  exchange, which always puts the subject's roles in `groups`),
+* external credentials (`POST /external/{provider}/domain/{domainName}/creds`), which
+  are exchanged from an ID token with role groups.
 
-These are Athenz-specific RBAC credentials. If they stayed available, clients could
+These credentials carry roles from Athenz RBAC alone. If they stayed available, clients could
 use them to get around the PDP. ZTS rejects them with `403` and the message
 `<api>: role credentials are not supported when external PDP is enabled`. There is
 no property to re-enable them while enforcing. Clients must move to access tokens.
+
+AWS temporary credentials stay on Athenz RBAC in every mode, so a role the PDP
+removes from an access token can still be used to get AWS credentials. If that
+matters, don't grant AWS-linked roles in Athenz to principals the PDP should
+restrict.
 
 ## Operating Modes
 
@@ -278,8 +288,8 @@ access, and only optionally hand it full control.
 | Step | Configuration | Effect on tokens |
 |---|---|---|
 | 1. Shadow-test FILTER | `mode=AUDIT`, `audit_target=FILTER` | None |
-| 2. Enforce FILTER | `mode=FILTER` | Scopes can only shrink. Role certs and role tokens are rejected. |
-| 3. (Optional) Shadow-test AUTHORITATIVE | `mode=AUDIT`, `audit_target=AUTHORITATIVE` | None. Role certs and role tokens work again during this step. |
+| 2. Enforce FILTER | `mode=FILTER` | Scopes can only shrink. Role certs, role tokens, role-bearing ID tokens and external credentials are rejected. |
+| 3. (Optional) Shadow-test AUTHORITATIVE | `mode=AUDIT`, `audit_target=AUTHORITATIVE` | None. Role certs, role tokens, role-bearing ID tokens and external credentials work again during this step. |
 | 4. (Optional) Enforce AUTHORITATIVE | `mode=AUTHORITATIVE` | The PDP owns scopes |
 
 Steps 3 and 4 are only for deployments that want to move authorization out of
@@ -350,12 +360,15 @@ Decide what happens when the PDP is unavailable:
 
 * `fail_open=false` (default): ZTS returns `503`, and no token is issued until the
   PDP recovers.
-* `fail_open=true`: ZTS issues the RBAC result without PDP claims, and caps the
+* `fail_open=true`: if the PDP times out or is unavailable (including the ZTS
+  concurrency limit), ZTS issues the RBAC result without PDP claims, and caps the
   lifetime at `fail_open_max_expires_in` (default 300 seconds), so the tokens get
   re-evaluated soon. Choose this only if the PDP adds restrictions you can live
-  without during an outage.
+  without during an outage. Other failures (an invalid or oversized response, a
+  PDP `4xx`, an exception in a `class://` implementation) still return `503`,
+  because a caller could trigger them with the request contents.
 
-From this point on, role certificates and role tokens are rejected.
+From this point on, role certificates, role tokens, ID tokens with role groups and external credentials are rejected.
 
 ### Steps 3 and 4 (optional): move to AUTHORITATIVE
 
@@ -434,8 +447,8 @@ and won't need Athenz role membership or policies.
    against, so an AUDIT run would report every request as `pdp_permit_legacy_deny`
    or `match_deny`. That's still useful as a dry run of connectivity and request
    shape, but end-to-end tests against a test PDP are more informative.
-5. **Tell your users what doesn't apply.** Role certificates and role tokens are
-   rejected. AWS temporary credentials and the `getAccess`/`getRoleAccess` lookups
+5. **Tell your users what doesn't apply.** Role certificates, role tokens,
+   role-bearing ID tokens and external credentials are rejected. AWS temporary credentials and the `getAccess`/`getRoleAccess` lookups
    still use Athenz RBAC, which has no members here, so they deny everything. Use
    access tokens.
 
@@ -512,10 +525,13 @@ The snippet stores `context.getExecutor()` in an `executor` field during
   * a read-only `RolesProvider` over ZTS domain data (for example, for role tags),
   * the `PrivateKeyStore`,
   * the fan-out executor,
-  * the connect and read timeouts.
+  * the connect and read timeouts, and `getTimeoutMs()`, the overall time budget
+    for one call. ZTS stops waiting after it, but it can't interrupt a blocking
+    socket read, so abort your own I/O by then.
 * **Errors.** Throw `ExternalPdpException` with a code (`UNAVAILABLE`, `TIMEOUT`,
   `INVALID_RESPONSE`, `UNSUPPORTED`, `INTERNAL`). ZTS uses the code for metrics and
-  for the mode's fail behavior.
+  for the mode's fail behavior. Only `UNAVAILABLE` and `TIMEOUT` can fail open, so
+  use them only for failures that don't depend on the request.
 * **What ZTS handles.** ZTS applies its deadline and concurrency limit around the
   adapter, so a slow adapter can't exhaust ZTS request threads. Caching, circuit
   breaking and failover are up to the adapter. An adapter whose circuit breaker is
@@ -561,7 +577,7 @@ public class RestPdpAdapter implements ExternalPolicyDecisionPoint {
         apiKey = secret == null ? null : new String(secret);
         executor = context.getExecutor();
         client = new AuthZenHttpClient(context.getSslContext(), context.getConnectTimeoutMs(),
-                context.getReadTimeoutMs(), context.getMaxConnections(), 65536);
+                context.getReadTimeoutMs(), context.getTimeoutMs(), context.getMaxConnections(), 65536);
     }
 
     @Override
@@ -619,9 +635,11 @@ ZTS checks them as follows:
 * **Reserved names** are always rejected: `iss sub aud exp nbf iat jti scope scp
   client_id uid ver auth_time cnf act may_act proxy authorization_details
   principal_issuer spiffe azp nonce groups resource typ`. Add more with
-  `claims_reserved_extra`.
-* **Allowlist.** `claims_allowed` is an optional comma-separated list of names or
-  `prefix*` patterns. It's recommended in production, for example `pdp_*`.
+  `claims_reserved_extra`. Reserved names are matched ignoring case, so `Sub` and
+  `SCP` are rejected too.
+* **Allowlist.** `claims_allowed` is a comma-separated list of names or `prefix*`
+  patterns, for example `pdp_*`. It's required when `claims_enabled=true`, and ZTS
+  fails to start without it. Use `*` to accept any non-reserved name.
 * **Names** must match `[A-Za-z][A-Za-z0-9_.:-]{0,63}`.
 * **Values** must be strings, numbers, booleans, arrays or objects, nested at most 3
   levels.
@@ -636,9 +654,11 @@ The PDP can't override a claim ZTS sets itself.
 | Situation | AUDIT | FILTER | AUTHORITATIVE |
 |---|---|---|---|
 | PDP denies (gate, all roles of a domain, a permission, strict claims) | No effect | `403` | `403` |
-| PDP error, timeout, invalid response, or ZTS concurrency limit reached | Logged and counted | `503`, or with `fail_open=true` the RBAC result with a capped lifetime | `503` |
-| Role certificate or role token request | Served, and counted | `403` | `403` |
-| Domain-wide scope with `require_defined_roles=false`, or too many candidate roles | No effect | n/a | `400 invalid_scope` |
+| PDP timeout or unavailable, or ZTS concurrency limit reached | Logged and counted | `503`, or with `fail_open=true` the RBAC result with a capped lifetime | `503` |
+| Invalid PDP response or PDP implementation error | Logged and counted | `503` | `503` |
+| Role certificate, role token, role-bearing ID token or external credentials request | Served, and counted | `403` | `403` |
+| More than `max_candidate_roles` candidate roles in a domain | No effect | `400 invalid_scope` | `400 invalid_scope` |
+| Domain-wide scope with `require_defined_roles=false` | No effect | n/a | `400 invalid_scope` |
 
 `403` responses use the same messages as the RBAC path, so policy details don't leak
 to clients. `503` lets clients tell a PDP outage apart from a denial.
@@ -679,7 +699,9 @@ logs.
 ## Configuration Reference
 
 All properties go in `zts.properties` (or system properties). The commented-out
-block in the shipped `zts.properties` lists all of them.
+block in the shipped `zts.properties` lists all of them. A property that is present
+but empty (for example `athenz.zts.external_pdp.mode=`) is treated as unset and gets
+its default.
 
 | Property (`athenz.zts.external_pdp.*`) | Default | Description |
 |---|---|---|
@@ -687,15 +709,15 @@ block in the shipped `zts.properties` lists all of them.
 | `audit_target` | `FILTER` | Mode simulated by `AUDIT`: `FILTER` or `AUTHORITATIVE` |
 | `endpoint` | | `https://host[:port][/base-path]` or `class://fully.qualified.ClassName`. Required unless `DISABLED`. |
 | `flows` | `access_token,token_exchange,jag` | Flows routed through the PDP. Other flows stay on RBAC. |
-| `timeout_ms` | `500` | Deadline for the PDP interaction per token request. Also used as the HTTPS connect and read timeout. |
+| `timeout_ms` | `500` | Deadline for the PDP interaction per token request. Also used as the HTTPS connect and read timeout, and as the total time for one HTTPS request, after which the request is aborted. |
 | `max_concurrency` | `64` | Maximum concurrent PDP calls, which is also the HTTPS connection pool size |
 | `audit_queue_size` | `1000` | Pending AUDIT evaluations before new ones are dropped |
-| `fail_open` | `false` | FILTER only: issue the RBAC result when the PDP fails |
+| `fail_open` | `false` | FILTER only: issue the RBAC result when the PDP times out or is unavailable |
 | `fail_open_max_expires_in` | `300` | Token lifetime cap (seconds) for fail-open tokens |
 | `require_defined_roles` | `true` | AUTHORITATIVE: only issue roles defined in Athenz |
-| `max_candidate_roles` | `64` | AUTHORITATIVE: maximum roles per domain sent to the PDP |
+| `max_candidate_roles` | `64` | Maximum roles per domain sent to the PDP. Larger requests get `400 invalid_scope`. |
 | `claims_enabled` | `false` | Apply PDP-returned claims |
-| `claims_allowed` | | Allowed claim names or `prefix*` patterns |
+| `claims_allowed` | | Allowed claim names or `prefix*` patterns. Required when `claims_enabled=true`; `*` allows any non-reserved name. |
 | `claims_reserved_extra` | | Additional reserved claim names |
 | `claims_max_bytes` | `2048` | Maximum serialized claims size |
 | `claims_strict` | `true` | Fail the request on a claims violation |
@@ -731,7 +753,7 @@ block in the shipped `zts.properties` lists all of them.
 |---|---|
 | ZTS fails to start after enabling | The ZTS log names the failing property or the PDP initialization error. Common causes are a missing `endpoint`, a `class://` class not on the classpath, an adapter that overrides neither `evaluate` nor `evaluations`, an unreachable discovery endpoint, a discovery document whose `policy_decision_point` doesn't match the endpoint, missing or invalid `athenz.zts.provider.ssl_client_*` settings for a non-loopback `https://` endpoint, or a missing auth secret. |
 | Every request returns `503` | Decision-log `error_code`. `TIMEOUT` means raise `timeout_ms` or speed up the PDP. `UNAVAILABLE` means the PDP can't be reached or `max_concurrency` was reached. `INVALID_RESPONSE` means the PDP returned the wrong number of results, a `null` result, or a non-200 status. |
-| Role certificate clients get `403` | Expected in FILTER and AUTHORITATIVE. Move them to access tokens. Use AUDIT and `zts_ext_pdp_role_credential_request` to find them in advance. |
+| Role certificate, role token, role ID token or external credentials clients get `403` | Expected in FILTER and AUTHORITATIVE. Move them to access tokens. Use AUDIT and `zts_ext_pdp_role_credential_request` to find them in advance. |
 | A role is missing from the token | Decision-log `permitted_roles` and `reasons`. In AUTHORITATIVE, also check `undefined_roles` (the role isn't defined and `require_defined_roles=true`). |
 | `400 invalid_scope` in AUTHORITATIVE | The request used a domain-wide scope with `require_defined_roles=false`, or exceeded `max_candidate_roles`. |
 | Claims missing from the token | `claims_enabled`, decision-log `claims_rejected`, `claims_allowed` and the reserved-name list. |

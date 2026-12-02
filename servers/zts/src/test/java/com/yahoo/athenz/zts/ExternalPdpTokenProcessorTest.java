@@ -73,7 +73,8 @@ public class ExternalPdpTokenProcessorTest {
         ExternalPdpConfig.PROP_FLOWS, ExternalPdpConfig.PROP_TIMEOUT_MS, ExternalPdpConfig.PROP_FAIL_OPEN,
         ExternalPdpConfig.PROP_FAIL_OPEN_MAX_EXPIRES_IN, ExternalPdpConfig.PROP_REQUIRE_DEFINED_ROLES,
         ExternalPdpConfig.PROP_MAX_CANDIDATE_ROLES, ExternalPdpConfig.PROP_CLAIMS_ENABLED,
-        ExternalPdpConfig.PROP_CLAIMS_STRICT, ExternalPdpConfig.PROP_AUDIT_QUEUE_SIZE
+        ExternalPdpConfig.PROP_CLAIMS_ALLOWED, ExternalPdpConfig.PROP_CLAIMS_STRICT,
+        ExternalPdpConfig.PROP_AUDIT_QUEUE_SIZE
     };
 
     /** Scriptable in-memory decision point. */
@@ -267,6 +268,7 @@ public class ExternalPdpTokenProcessorTest {
         lastProps = props;
         System.setProperty(ExternalPdpConfig.PROP_MODE, mode.name());
         System.setProperty(ExternalPdpConfig.PROP_ENDPOINT, "class://fake");
+        System.setProperty(ExternalPdpConfig.PROP_CLAIMS_ALLOWED, "*");
         for (int i = 0; i < props.length; i += 2) {
             System.setProperty(props[i], props[i + 1]);
         }
@@ -330,6 +332,69 @@ public class ExternalPdpTokenProcessorTest {
             return ex.getCode();
         }
         return ResourceException.OK;
+    }
+
+    // ---------------------------------------------------------------- parity
+
+    // the pdp-path flows duplicate the legacy flows; these helpers run a request
+    // through both and require the same token or the same error
+
+    private static Object outcome(java.util.function.Supplier<AccessTokenResponse> call) {
+        try {
+            AccessTokenResponse response = call.get();
+            if (response == null) {
+                return null;
+            }
+            Map<String, Object> result = new HashMap<>(claims(response.getAccess_token()));
+            result.put("#scope", response.getScope());
+            result.put("#issued_token_type", response.getIssued_token_type());
+            result.put("#token_type", response.getToken_type());
+            result.put("#expires_in", response.getExpires_in());
+            return result;
+        } catch (ResourceException ex) {
+            return ex.getCode() + " " + ex.getData();
+        }
+    }
+
+    private AccessTokenResponse legacyFlow(ResourceContext ctx, Principal principal, AccessTokenRequest request,
+            String principalDomain) {
+        switch (request.getRequestType()) {
+            case ACCESS_TOKEN_EXCHANGE:
+                return zts.processAccessTokenExchangeRequest(ctx, principal, request, principalDomain, "api");
+            case JAG_TOKEN_EXCHANGE:
+                return zts.processJAGTokenIssueRequest(ctx, principal, request, principalDomain, "api");
+            case JAG_JWT_BEARER:
+                return zts.processJAGTokenExchangeRequest(ctx, principal, request, principalDomain, "api");
+            default:
+                return zts.processAccessTokenStandardRequest(ctx, principal, request, principalDomain, "api");
+        }
+    }
+
+    /** FILTER mode with a permit-all pdp must behave exactly like the legacy flow. */
+    private void assertParity(int expectedStatus, ResourceContext ctx, Principal principal,
+            AccessTokenRequest request, String principalDomain) {
+        assertSame(lastMode, ExternalPdpMode.FILTER);
+        pdp.handler = FakePdp::permitAll;
+        final Object legacy = outcome(() -> legacyFlow(ctx, principal, request, principalDomain));
+        final Object filtered = outcome(() -> processor.process(ctx, principal, request, principalDomain, "api"));
+        assertEquals(filtered, legacy);
+        assertEquals(legacy instanceof String ? Integer.parseInt(((String) legacy).split(" ")[0])
+                : ResourceException.OK, expectedStatus, String.valueOf(legacy));
+    }
+
+    private void assertPostParity(int expectedStatus, Principal principal, String body) {
+        assertSame(lastMode, ExternalPdpMode.FILTER);
+        pdp.handler = FakePdp::permitAll;
+        zts.externalPdpProcessor = null;
+        final Object legacy;
+        try {
+            legacy = outcome(() -> post(principal, body));
+        } finally {
+            zts.externalPdpProcessor = processor;
+        }
+        assertEquals(outcome(() -> post(principal, body)), legacy);
+        assertEquals(legacy instanceof String ? Integer.parseInt(((String) legacy).split(" ")[0])
+                : ResourceException.OK, expectedStatus, String.valueOf(legacy));
     }
 
     private EvaluationsRequest lastRequest() {
@@ -405,6 +470,32 @@ public class ExternalPdpTokenProcessorTest {
                 new RoleCertificateRequest())), ResourceException.FORBIDDEN);
         assertEquals(status(() -> zts.postRoleCertificateRequestExt(ctx, new RoleCertificateRequest())),
                 ResourceException.FORBIDDEN);
+        assertTrue(pdp.requests.isEmpty());
+    }
+
+    @Test
+    public void testRoleBearingIdTokensRejectedWhenEnforcing() {
+        enable(ExternalPdpMode.AUTHORITATIVE);
+        ResourceContext ctx = context(user(), "coretech");
+        final String rejected = "role credentials are not supported";
+
+        ResourceException ex = expectThrows(ResourceException.class, () -> zts.getOIDCResponse(ctx, "id_token",
+                "coretech.api", null, "openid roles", null, "nonce", "", null, null, "json", null, null));
+        assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+        assertTrue(String.valueOf(ex.getData()).contains(rejected));
+        // groups scopes carry no roles and are not affected
+        assertFalse(String.valueOf(outcome(() -> {
+            zts.getOIDCResponse(ctx, "id_token", "coretech.api", null, "openid groups",
+                    null, "nonce", "", null, null, "json", null, null);
+            return null;
+        })).contains(rejected));
+
+        ex = expectThrows(ResourceException.class, () -> zts.processIdTokenExchangeRequest(ctx, user(),
+                Mockito.mock(AccessTokenRequest.class), "user_domain", "api"));
+        assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+        ex = expectThrows(ResourceException.class, () -> zts.postExternalCredentialsRequest(ctx, "gcp", "coretech",
+                new com.yahoo.athenz.zts.ExternalCredentialsRequest()));
+        assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
         assertTrue(pdp.requests.isEmpty());
     }
 
@@ -560,6 +651,51 @@ public class ExternalPdpTokenProcessorTest {
         assertEquals(response.getExpires_in(), Integer.valueOf(60));
         assertEquals(new TreeSet<>((List<?>) claims(response.getAccess_token()).get("scp")),
                 new TreeSet<>(List.of("readers", "writers")));
+        pdp.handler = request -> {
+            throw new ExternalPdpException(ExternalPdpException.Code.TIMEOUT, "slow");
+        };
+        assertEquals(post(user(), scopeBody("coretech:domain")).getExpires_in(), Integer.valueOf(60));
+
+        // failures the request can cause never fail open
+        for (ExternalPdpException.Code code : new ExternalPdpException.Code[] {
+                ExternalPdpException.Code.INVALID_RESPONSE, ExternalPdpException.Code.INTERNAL,
+                ExternalPdpException.Code.UNSUPPORTED }) {
+            pdp.handler = request -> {
+                throw new ExternalPdpException(code, "failed");
+            };
+            assertEquals(status(() -> post(user(), scopeBody("coretech:domain"))),
+                    ResourceException.SERVICE_UNAVAILABLE);
+        }
+        pdp.handler = request -> new EvaluationsResponse(List.of(new EvaluationResponse(true, null)));
+        assertEquals(status(() -> post(user(), scopeBody("coretech:domain"))), ResourceException.SERVICE_UNAVAILABLE);
+    }
+
+    @Test
+    public void testFilterCandidateLimit() {
+        enable(ExternalPdpMode.FILTER, ExternalPdpConfig.PROP_MAX_CANDIDATE_ROLES, "1");
+        assertEquals(status(() -> post(user(), scopeBody("coretech:domain"))), ResourceException.BAD_REQUEST);
+        assertNotNull(post(user(), scopeBody("coretech:role.readers")).getAccess_token());
+
+        Principal weatherClient = SimplePrincipal.create("weather", "api", "creds", 0, null);
+        setAuthorizer(exchangeAuthorizer(weatherClient, true, true));
+        assertEquals(status(() -> processor.process(context(weatherClient, "coretech"), weatherClient,
+                exchangeRequest(null), "weather", "api")), ResourceException.BAD_REQUEST);
+
+        Principal coretechClient = SimplePrincipal.create("coretech", "api", "creds", 0, null);
+        setAuthorizer(jagAuthorizer(coretechClient, true));
+        final ResourceContext ctx = context(coretechClient, "coretech");
+        assertEquals(status(() -> processor.process(ctx, coretechClient,
+                jagIssueRequest("coretech:role.readers coretech:role.writers"), "coretech", "api")),
+                ResourceException.BAD_REQUEST);
+        assertEquals(status(() -> processor.process(ctx, coretechClient, jagExchangeRequest("coretech:domain"),
+                "coretech", "api")), ResourceException.BAD_REQUEST);
+        assertEquals(pdp.requests.size(), 1);
+
+        // AUDIT of FILTER reports the rejection without calling the pdp
+        processor.close();
+        enable(ExternalPdpMode.AUDIT, ExternalPdpConfig.PROP_MAX_CANDIDATE_ROLES, "1");
+        assertNotNull(post(user(), scopeBody("coretech:domain")).getAccess_token());
+        assertEquals(pdp.requests.size(), 1);
     }
 
     @Test
@@ -593,19 +729,13 @@ public class ExternalPdpTokenProcessorTest {
     @Test
     public void testStandardValidationFailures() {
         enable(ExternalPdpMode.FILTER);
-        assertEquals(status(() -> post(user(), scopeBody("coretech:domain weather:domain"))),
-                ResourceException.BAD_REQUEST);
-        assertEquals(status(() -> post(user(), scopeBody("coretech:domain") + "&audience=weather")),
-                ResourceException.BAD_REQUEST);
-        assertEquals(status(() -> post(user(), scopeBody("unknown:domain"))), ResourceException.NOT_FOUND);
-        assertEquals(status(() -> post(user(), scopeBody("coretech:domain unknown:domain") + "&audience=coretech")),
-                ResourceException.NOT_FOUND);
-        assertEquals(status(() -> post(user(), scopeBody("coretech:domain weather:domain")
-                + "&audience=coretech&authorization_details=%5B%5D")), ResourceException.BAD_REQUEST);
-        assertEquals(status(() -> post(user(), scopeBody("coretech:domain") + "&actor=invalid%20actor")),
-                ResourceException.BAD_REQUEST);
-        assertEquals(status(() -> post(user(), scopeBody("coretech:domain") + "&actor=coretech.api")),
-                ResourceException.OK);
+        assertPostParity(ResourceException.BAD_REQUEST, user(), scopeBody("coretech:domain weather:domain"));
+        assertPostParity(ResourceException.BAD_REQUEST, user(), scopeBody("coretech:domain") + "&audience=weather");
+        assertPostParity(ResourceException.NOT_FOUND, user(), scopeBody("unknown:domain"));
+        assertPostParity(ResourceException.NOT_FOUND, user(), scopeBody("coretech:domain unknown:domain") + "&audience=coretech");
+        assertPostParity(ResourceException.BAD_REQUEST, user(), scopeBody("coretech:domain weather:domain") + "&audience=coretech&authorization_details=%5B%5D");
+        assertPostParity(ResourceException.BAD_REQUEST, user(), scopeBody("coretech:domain") + "&actor=invalid%20actor");
+        assertPostParity(ResourceException.OK, user(), scopeBody("coretech:domain") + "&actor=coretech.api");
     }
 
     @Test
@@ -928,28 +1058,23 @@ public class ExternalPdpTokenProcessorTest {
 
         AccessTokenRequest request = exchangeRequest(null);
         Mockito.when(request.getAudience()).thenReturn("unknown");
-        assertEquals(status(() -> processor.process(ctx, client, request, "weather", "api")),
-                ResourceException.NOT_FOUND);
+        assertParity(ResourceException.NOT_FOUND, ctx, client, request, "weather");
 
         AccessTokenRequest source = exchangeRequest(null);
         Mockito.when(source.getSubjectTokenObj().getAudience()).thenReturn("unknown");
-        assertEquals(status(() -> processor.process(ctx, client, source, "weather", "api")),
-                ResourceException.NOT_FOUND);
+        assertParity(ResourceException.NOT_FOUND, ctx, client, source, "weather");
 
         AccessTokenRequest scope = exchangeRequest(null);
         Mockito.when(scope.getSubjectTokenObj().getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(null);
-        assertEquals(status(() -> processor.process(ctx, client, scope, "weather", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, scope, "weather");
 
         AccessTokenRequest rbac = exchangeRequest(null);
         Mockito.when(rbac.getSubjectTokenObj().getSubject()).thenReturn("user_domain.nobody");
-        assertEquals(status(() -> processor.process(ctx, client, rbac, "weather", "api")),
-                ResourceException.FORBIDDEN);
+        assertParity(ResourceException.FORBIDDEN, ctx, client, rbac, "weather");
 
         SimplePrincipal authorized = (SimplePrincipal) SimplePrincipal.create("weather", "api", "creds", 0, null);
         authorized.setAuthorizedService("weather.backend");
-        assertEquals(status(() -> processor.process(ctx, authorized, exchangeRequest(null), "weather", "api")),
-                ResourceException.FORBIDDEN);
+        assertParity(ResourceException.FORBIDDEN, ctx, authorized, exchangeRequest(null), "weather");
     }
 
     @Test
@@ -1032,21 +1157,18 @@ public class ExternalPdpTokenProcessorTest {
 
         OAuth2Token otherActor = Mockito.mock(OAuth2Token.class);
         Mockito.when(otherActor.getSubject()).thenReturn("weather.other");
-        assertEquals(status(() -> processor.process(ctx, client, exchangeRequest(otherActor), "weather", "api")),
-                ResourceException.FORBIDDEN);
+        assertParity(ResourceException.FORBIDDEN, ctx, client, exchangeRequest(otherActor), "weather");
 
         OAuth2Token boundActor = Mockito.mock(OAuth2Token.class);
         Mockito.when(boundActor.getSubject()).thenReturn("weather.api");
         Mockito.when(boundActor.getConfirmJwkThumbprint()).thenReturn("jkt");
-        assertEquals(status(() -> processor.process(ctx, client, exchangeRequest(boundActor), "weather", "api")),
-                ResourceException.FORBIDDEN);
+        assertParity(ResourceException.FORBIDDEN, ctx, client, exchangeRequest(boundActor), "weather");
 
         OAuth2Token actor = Mockito.mock(OAuth2Token.class);
         Mockito.when(actor.getSubject()).thenReturn("weather.api");
         AccessTokenRequest request = exchangeRequest(actor);
         Mockito.when(request.getActor()).thenReturn("invalid actor");
-        assertEquals(status(() -> processor.process(ctx, client, request, "weather", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, request, "weather");
     }
 
     // ------------------------------------------------------------------ jag flows
@@ -1110,24 +1232,19 @@ public class ExternalPdpTokenProcessorTest {
         enable(ExternalPdpMode.FILTER);
         ResourceContext ctx = context(client, "coretech");
 
-        assertEquals(status(() -> processor.process(ctx, client, jagIssueRequest("coretech:domain"), "coretech", "api")),
-                ResourceException.BAD_REQUEST);
-        assertEquals(status(() -> processor.process(ctx, client, jagIssueRequest("unknown:role.readers"),
-                "coretech", "api")), ResourceException.NOT_FOUND);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, jagIssueRequest("coretech:domain"), "coretech");
+        assertParity(ResourceException.NOT_FOUND, ctx, client, jagIssueRequest("unknown:role.readers"), "coretech");
 
         AccessTokenRequest audience = jagIssueRequest("coretech:role.readers");
         Mockito.when(audience.getSubjectTokenObj().getAudience()).thenReturn("other.client");
-        assertEquals(status(() -> processor.process(ctx, client, audience, "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, audience, "coretech");
 
         AccessTokenRequest subject = jagIssueRequest("coretech:role.readers");
         Mockito.when(subject.getSubjectTokenObj().getSubject()).thenReturn(null);
-        assertEquals(status(() -> processor.process(ctx, client, subject, "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, subject, "coretech");
 
         AccessTokenRequest rbac = jagIssueRequest("coretech:role.admin");
-        assertEquals(status(() -> processor.process(ctx, client, rbac, "coretech", "api")),
-                ResourceException.FORBIDDEN);
+        assertParity(ResourceException.FORBIDDEN, ctx, client, rbac, "coretech");
     }
 
     @Test
@@ -1229,47 +1346,37 @@ public class ExternalPdpTokenProcessorTest {
 
         AccessTokenRequest audience = jagExchangeRequest("coretech:domain");
         Mockito.when(audience.getJagTokenObj().getAudience()).thenReturn("https://other");
-        assertEquals(status(() -> processor.process(ctx, client, audience, "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, audience, "coretech");
 
         AccessTokenRequest clientId = jagExchangeRequest("coretech:domain");
         Mockito.when(clientId.getJagTokenObj().getClientId()).thenReturn("other.client");
-        assertEquals(status(() -> processor.process(ctx, client, clientId, "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, clientId, "coretech");
 
         AccessTokenRequest actor = jagExchangeRequest("coretech:domain");
         Mockito.when(actor.getActor()).thenReturn("coretech.next");
-        assertEquals(status(() -> processor.process(ctx, client, actor, "coretech", "api")),
-                ResourceException.FORBIDDEN);
+        assertParity(ResourceException.FORBIDDEN, ctx, client, actor, "coretech");
 
-        assertEquals(status(() -> processor.process(ctx, client, jagExchangeRequest(""), "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, jagExchangeRequest(""), "coretech");
 
         AccessTokenRequest subset = jagExchangeRequest("coretech:role.readers");
         Mockito.when(subset.getScope()).thenReturn("coretech:role.writers");
-        assertEquals(status(() -> processor.process(ctx, client, subset, "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, subset, "coretech");
 
         AccessTokenRequest subject = jagExchangeRequest("coretech:domain");
         Mockito.when(subject.getJagTokenObj().getSubject()).thenReturn(null);
-        assertEquals(status(() -> processor.process(ctx, client, subject, "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, subject, "coretech");
 
         AccessTokenRequest multi = jagExchangeRequest("coretech:domain weather:domain");
-        assertEquals(status(() -> processor.process(ctx, client, multi, "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, multi, "coretech");
         Mockito.when(multi.getAudience()).thenReturn("sports");
-        assertEquals(status(() -> processor.process(ctx, client, multi, "coretech", "api")),
-                ResourceException.BAD_REQUEST);
+        assertParity(ResourceException.BAD_REQUEST, ctx, client, multi, "coretech");
 
         AccessTokenRequest unknown = jagExchangeRequest("coretech:domain unknown:domain");
         Mockito.when(unknown.getAudience()).thenReturn("coretech");
-        assertEquals(status(() -> processor.process(ctx, client, unknown, "coretech", "api")),
-                ResourceException.NOT_FOUND);
+        assertParity(ResourceException.NOT_FOUND, ctx, client, unknown, "coretech");
 
         AccessTokenRequest rbac = jagExchangeRequest("coretech:role.admin");
-        assertEquals(status(() -> processor.process(ctx, client, rbac, "coretech", "api")),
-                ResourceException.FORBIDDEN);
+        assertParity(ResourceException.FORBIDDEN, ctx, client, rbac, "coretech");
     }
 
     @Test
