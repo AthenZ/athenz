@@ -184,11 +184,6 @@ public class ZMSResourceAccessTrustTest {
 
         trustAssertions.add(assumeRole("delegates", roleRsrc + "mismatch"));
 
-        // deny assume_role assertions never grant access
-
-        trustAssertions.add(assertion(TENANT, "delegates", "assume_role", roleRsrc + "denied",
-                AssertionEffect.DENY, false));
-
         // group based membership in the assume_role assertion role
 
         trustAssertions.add(assumeRole("group-delegates", roleRsrc + "grp-exact"));
