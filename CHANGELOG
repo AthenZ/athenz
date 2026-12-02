@@ -1,3 +1,23 @@
+Athenz v1.12.53 Release / Dec 01, 2026
+--------------------------------------
+
+#3609 Feat: zts-svccert's new flag --spiffe-svid
+#3610 fix: pass CA certificate and header in correct order to ntoken client
+#3611 sync up zms/zts go client with rdls
+#3614 to reduce test debug output - limit exception backtrace to 5 lines
+#3615 fix: invalidate cached domain when it no longer exists in the store
+#3616 honor expiry-time for provider based requests
+#3617 add option to store token in file
+#3619 external PDP integration in token issuance flow
+#3620 Fix: prevent credential exposure in legacy token authentication logs
+#3622 zms: compute listResourceAccess with a single SQL query
+#3623 zms: reject assume_role assertions with deny effect
+#3626 bound id token exchange expiry by subject token and caller timeout
+#3627 update java/go/nodejs deps to their latest releases
+
+This release includes a required schema update:
+https://github.com/AthenZ/athenz/blob/master/servers/zms/schema/updates/update-20261128.sql
+
 Athenz v1.12.52 Release / Nov 16, 2026
 --------------------------------------
 
