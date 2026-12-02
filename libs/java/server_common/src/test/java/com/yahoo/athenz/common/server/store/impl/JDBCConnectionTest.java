@@ -4956,7 +4956,7 @@ public class JDBCConnectionTest {
         assertEquals(assertion.getCaseSensitive(), Boolean.TRUE);
         assertEquals(assertion.getId(), Long.valueOf(12));
 
-        Mockito.verify(mockConn, times(1)).prepareStatement(ArgumentMatchers.endsWith(" AND a.action=?;"));
+        Mockito.verify(mockConn, times(1)).prepareStatement(ArgumentMatchers.contains("a.role=n.name AND a.action=? JOIN policy p"));
         Mockito.verify(mockPrepStmt, times(1)).setString(1, "user.joe");
         Mockito.verify(mockPrepStmt, times(3)).setTimestamp(ArgumentMatchers.anyInt(),
                 ArgumentMatchers.any(java.sql.Timestamp.class), ArgumentMatchers.any(Calendar.class));
@@ -4986,7 +4986,7 @@ public class JDBCConnectionTest {
         assertEquals(assertions.get(0).getCaseSensitive(), Boolean.TRUE);
 
         Mockito.verify(mockConn, times(1)).prepareStatement(
-                ArgumentMatchers.endsWith(" AND a.action=? AND CAST(a.action AS BINARY)=CAST(? AS BINARY);"));
+                ArgumentMatchers.contains("a.role=n.name AND a.action=? AND CAST(a.action AS BINARY)=CAST(? AS BINARY) JOIN policy p"));
         Mockito.verify(mockPrepStmt, times(1)).setString(5, "Read");
         Mockito.verify(mockPrepStmt, times(1)).setString(6, "Read");
 

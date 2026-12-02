@@ -384,33 +384,60 @@ public class JDBCConnection implements ObjectStoreConnection {
             + " WHERE gm.active=true AND gm.system_disabled=0 AND (gm.expiration IS NULL OR gm.expiration > ?)"
             + " AND gp.system_suspended=0"
             + " AND rm.active=true AND rm.system_disabled=0 AND (rm.expiration IS NULL OR rm.expiration > ?)),"
+            // assume_role assertions are looked up once per distinct role name and
+            // then matched back to the delegating roles by policy domain. Looking
+            // them up per role through the domain policies is much more expensive
+            // since common role names (e.g. admin) and domains with many policies
+            // cause the same assertions to be read over and over
+            + " delegating_names AS ("
+            + " SELECT DISTINCT dr.name FROM member_roles mr"
+            + " JOIN role dr ON dr.role_id=mr.role_id AND dr.trust=''),"
             + " trusted_roles AS ("
-            + " SELECT tr.role_id FROM member_roles mr"
-            + " JOIN role dr ON dr.role_id=mr.role_id AND dr.trust=''"
-            + " JOIN domain dd ON dd.domain_id=dr.domain_id"
-            + " JOIN policy dp ON dp.domain_id=dr.domain_id AND dp.active=true"
-            + " JOIN assertion da FORCE INDEX (idx_policy_role_action) ON da.policy_id=dp.policy_id AND da.role=dr.name"
-            + " AND da.action='assume_role' AND da.effect='ALLOW'"
+            + " SELECT STRAIGHT_JOIN tr.role_id FROM delegating_names n"
+            + " JOIN assertion da FORCE INDEX (idx_role_action_policy) ON da.role=n.name AND da.action='assume_role'"
+            + " JOIN policy dp ON dp.policy_id=da.policy_id"
+            + " JOIN role dr ON dr.domain_id=dp.domain_id AND dr.name=da.role"
+            + " JOIN member_roles mr ON mr.role_id=dr.role_id"
+            + " JOIN domain dd ON dd.domain_id=dp.domain_id"
             + " JOIN role tr ON tr.trust=dd.name"
             + " JOIN domain td ON td.domain_id=tr.domain_id"
-            + " WHERE CAST(CONCAT(td.name, ':role.', tr.name) AS BINARY) LIKE"
+            + " WHERE da.effect='ALLOW' AND dp.active=true AND dr.trust=''"
+            + " AND CAST(CONCAT(td.name, ':role.', tr.name) AS BINARY) LIKE"
             + " CAST(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(da.resource,"
             + " '!', '!!'), '%', '!%'), '_', '!_'), '*', '%'), '?', '_') AS BINARY) ESCAPE '!'),"
             + " target_roles AS ("
-            + " SELECT role_id FROM member_roles UNION SELECT role_id FROM trusted_roles)"
-            + " SELECT d.name AS domain_name, r.name AS role_name, a.assertion_id, a.resource,"
-            + " a.action, a.effect, a.case_sensitive FROM target_roles t"
-            + " JOIN role r ON r.role_id=t.role_id"
+            + " SELECT role_id FROM member_roles UNION SELECT role_id FROM trusted_roles),"
+            + " target_names AS ("
+            + " SELECT DISTINCT r.name FROM target_roles t JOIN role r ON r.role_id=t.role_id)";
+    // with an action, the assertions are looked up once per distinct role name and action
+    // so the number of rows read is bounded by the number of assertions with that action
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT = " SELECT STRAIGHT_JOIN"
+            + " d.name AS domain_name, r.name AS role_name, a.assertion_id, a.resource,"
+            + " a.action, a.effect, a.case_sensitive FROM target_names n"
+            + " JOIN assertion a FORCE INDEX (idx_role_action_policy) ON a.role=n.name AND a.action=?";
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_JOINS = " JOIN policy p ON p.policy_id=a.policy_id"
+            + " JOIN role r ON r.domain_id=p.domain_id AND r.name=a.role"
+            + " JOIN target_roles t ON t.role_id=r.role_id"
             + " JOIN domain d ON d.domain_id=r.domain_id"
-            + " JOIN policy p ON p.domain_id=r.domain_id AND p.active=true"
-            + " JOIN assertion a ON a.policy_id=p.policy_id AND a.role=r.name";
-    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION = " AND a.action=?;";
+            + " WHERE p.active=true;";
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION = SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT
+            + SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_JOINS;
     // the first comparison uses the case-insensitive collation so the index can be used
     // and the second one enforces the exact case match. The column must be cast as well
     // since otherwise MySQL merges both equality conditions and ignores the binary one
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION_CASE_SENSITIVE =
-            " AND a.action=? AND CAST(a.action AS BINARY)=CAST(? AS BINARY);";
-    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION = " AND a.action!='assume_role';";
+            SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT + " AND CAST(a.action AS BINARY)=CAST(? AS BINARY)"
+            + SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_JOINS;
+    // without an action, the assertions are looked up through the active policies
+    // of the target role domains
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION = " SELECT d.name AS domain_name,"
+            + " r.name AS role_name, a.assertion_id, a.resource, a.action, a.effect, a.case_sensitive"
+            + " FROM target_roles t"
+            + " JOIN role r ON r.role_id=t.role_id"
+            + " JOIN domain d ON d.domain_id=r.domain_id"
+            + " JOIN policy p ON p.domain_id=r.domain_id AND p.active=true"
+            + " JOIN assertion a FORCE INDEX (idx_policy_role_action) ON a.policy_id=p.policy_id AND a.role=r.name"
+            + " AND a.action!='assume_role';";
     private static final String SQL_GET_QUOTA = "SELECT * FROM quota WHERE domain_id=?;";
     private static final String SQL_INSERT_QUOTA = "INSERT INTO quota (domain_id, role, role_member, "
             + "policy, assertion, service, service_host, public_key, entity, subdomain, principal_group, principal_group_member) "

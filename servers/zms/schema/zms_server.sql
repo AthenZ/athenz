@@ -175,6 +175,7 @@ CREATE TABLE IF NOT EXISTS `zms_server`.`assertion` (
   INDEX `idx_action` (`action` ASC),
   INDEX `idx_effect` (`effect` ASC),
   INDEX `idx_policy_role_action` (`policy_id` ASC, `role` ASC, `action` ASC),
+  INDEX `idx_role_action_policy` (`role` ASC, `action` ASC, `policy_id` ASC),
   CONSTRAINT `fk_policy_assertion_policy`
     FOREIGN KEY (`policy_id`)
     REFERENCES `zms_server`.`policy` (`policy_id`)
