@@ -142,9 +142,6 @@ public class ZTSImpl implements ZTSHandler {
     protected PrivateKeyStore privateKeyStore = null;
     protected HostnameResolver hostnameResolver = null;
     protected SelfIdentityManager selfIdentityManager = null;
-    protected int roleTokenDefaultTimeout;
-    protected int roleTokenMaxTimeout;
-    protected int idTokenMaxTimeout;
     protected int idTokenDefaultTimeout;
     protected TokenIssuanceConfig tokenIssuanceConfig;
     protected DynamicConfigLong x509CertRefreshResetTime;
