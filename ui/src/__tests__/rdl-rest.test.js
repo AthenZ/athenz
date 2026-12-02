@@ -203,7 +203,9 @@ describe('rdl-rest', () => {
                     axios.request.mock.calls[0][0].headers['y-audit-ref']
                 ).toBe("UTF-8''UTF-8%27%27");
                 expect(
-                    axios.request.mock.calls[0][0].headers['y-audit-ref-encoding']
+                    axios.request.mock.calls[0][0].headers[
+                        'y-audit-ref-encoding'
+                    ]
                 ).toBe('utf-8');
                 done();
             }

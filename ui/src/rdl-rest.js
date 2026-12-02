@@ -77,7 +77,10 @@ var _encodeAuditRefHeader = function (value) {
     if (typeof value !== 'string') {
         return value;
     }
-    if (!/[^\x00-\x7f]/.test(value) && !_startsWithReservedAuditRefPrefix(value)) {
+    if (
+        !/[^\x00-\x7f]/.test(value) &&
+        !_startsWithReservedAuditRefPrefix(value)
+    ) {
         return value;
     }
     var cleaned = value.replace(/[\x00-\x08\x0a-\x1f\x7f]/g, '');

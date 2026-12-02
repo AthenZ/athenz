@@ -117,9 +117,11 @@ describe('rdl-rest Y-Audit-Ref header transport', () => {
                 return value;
             }
             return Buffer.from(
-                value.slice(7).replace(/%([0-9A-Fa-f]{2})/g, (m, hex) =>
-                    String.fromCharCode(parseInt(hex, 16))
-                ),
+                value
+                    .slice(7)
+                    .replace(/%([0-9A-Fa-f]{2})/g, (m, hex) =>
+                        String.fromCharCode(parseInt(hex, 16))
+                    ),
                 'binary'
             ).toString('utf8');
         };
