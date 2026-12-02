@@ -79,7 +79,7 @@ public class AuthZenHttpPdpTest {
 
     private ExternalPdpContext context(String endpoint, PrivateKeyStore keyStore) {
         return new ExternalPdpContext.Builder().endpoint(endpoint).sslContext(server.clientSslContext())
-                .privateKeyStore(keyStore).executor(executor).connectTimeoutMs(1000).readTimeoutMs(1000)
+                .privateKeyStore(keyStore).executor(executor).connectTimeoutMs(5000).readTimeoutMs(1000).timeoutMs(5000)
                 .maxConnections(4).build();
     }
 
@@ -114,6 +114,25 @@ public class AuthZenHttpPdpTest {
         assertEquals(pdp.getEvaluationsUrl(), server.baseUrl() + "/pdp/access/v1/evaluations");
         assertEquals(pdp.getEvaluationUrl(), server.baseUrl() + "/pdp/access/v1/evaluation");
         pdp.close();
+    }
+
+    @Test
+    public void testBlankPropertiesUseDefaults() throws ExternalPdpException {
+        for (String prop : new String[] { AuthZenHttpPdp.PROP_BATCH_ENABLED, AuthZenHttpPdp.PROP_EVALUATIONS_PATH,
+                AuthZenHttpPdp.PROP_EVALUATION_PATH, AuthZenHttpPdp.PROP_DISCOVERY,
+                AuthZenHttpPdp.PROP_MAX_RESPONSE_BYTES, AuthZenHttpPdp.PROP_AUTH_HEADER_NAME,
+                AuthZenHttpPdp.PROP_AUTH_SECRET_REFRESH_SECS }) {
+            System.setProperty(prop, " ");
+        }
+        AuthZenHttpPdp pdp = pdp(null);
+        assertTrue(pdp.isBatchEnabled());
+        assertEquals(pdp.getEvaluationsUrl(), server.baseUrl() + "/pdp/access/v1/evaluations");
+        assertEquals(pdp.getEvaluationUrl(), server.baseUrl() + "/pdp/access/v1/evaluation");
+        assertFalse(pdp.evaluations(batch("sports:role.readers")).getEvaluations().isEmpty());
+        pdp.close();
+        assertEquals(AuthZenHttpPdp.property(AuthZenHttpPdp.PROP_AUTH_SECRET_REFRESH_SECS, "3600"), "3600");
+        System.setProperty(AuthZenHttpPdp.PROP_AUTH_SECRET_REFRESH_SECS, " 60 ");
+        assertEquals(AuthZenHttpPdp.property(AuthZenHttpPdp.PROP_AUTH_SECRET_REFRESH_SECS, "3600"), "60");
     }
 
     @Test

@@ -35,6 +35,7 @@ public final class ExternalPdpContext {
     private final ExecutorService executor;
     private final int connectTimeoutMs;
     private final int readTimeoutMs;
+    private final int timeoutMs;
     private final int maxConnections;
 
     private ExternalPdpContext(final Builder builder) {
@@ -45,6 +46,7 @@ public final class ExternalPdpContext {
         this.executor = builder.executor;
         this.connectTimeoutMs = builder.connectTimeoutMs;
         this.readTimeoutMs = builder.readTimeoutMs;
+        this.timeoutMs = builder.timeoutMs;
         this.maxConnections = builder.maxConnections;
     }
 
@@ -91,6 +93,15 @@ public final class ExternalPdpContext {
         return readTimeoutMs;
     }
 
+    /**
+     * @return overall time budget in milliseconds for one evaluation call. ZTS stops
+     *      waiting after it, so implementations should abort their own work by then
+     *      (0 if not set)
+     */
+    public int getTimeoutMs() {
+        return timeoutMs;
+    }
+
     public int getMaxConnections() {
         return maxConnections;
     }
@@ -107,6 +118,7 @@ public final class ExternalPdpContext {
         private ExecutorService executor;
         private int connectTimeoutMs;
         private int readTimeoutMs;
+        private int timeoutMs;
         private int maxConnections;
 
         public Builder endpoint(final String value) {
@@ -141,6 +153,11 @@ public final class ExternalPdpContext {
 
         public Builder readTimeoutMs(final int value) {
             readTimeoutMs = value;
+            return this;
+        }
+
+        public Builder timeoutMs(final int value) {
+            timeoutMs = value;
             return this;
         }
 

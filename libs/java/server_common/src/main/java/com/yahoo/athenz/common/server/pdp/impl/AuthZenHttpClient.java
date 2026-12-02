@@ -41,6 +41,10 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Minimal JSON-over-HTTPS transport for PDP calls: no automatic retries,
@@ -55,16 +59,20 @@ public class AuthZenHttpClient implements Closeable {
 
     private final CloseableHttpClient client;
     private final int maxResponseBytes;
+    private final int requestTimeoutMs;
+    private final ScheduledThreadPoolExecutor timer;
 
     /**
      * @param sslContext client ssl context (null for the JVM default)
      * @param connectTimeoutMs connect timeout in milliseconds
      * @param readTimeoutMs socket read timeout in milliseconds
+     * @param requestTimeoutMs total time in milliseconds for one request, including
+     *      reading the response; the request is aborted after it (0 for no limit)
      * @param maxConnections maximum number of pooled connections
      * @param maxResponseBytes maximum accepted response body size
      */
     public AuthZenHttpClient(final SSLContext sslContext, int connectTimeoutMs, int readTimeoutMs,
-            int maxConnections, int maxResponseBytes) {
+            int requestTimeoutMs, int maxConnections, int maxResponseBytes) {
         this(HttpClients.custom()
                 .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
                         .setTlsSocketStrategy(new DefaultClientTlsStrategy(
@@ -79,12 +87,23 @@ public class AuthZenHttpClient implements Closeable {
                 .disableAutomaticRetries()
                 .disableRedirectHandling()
                 .disableCookieManagement()
-                .build(), maxResponseBytes);
+                .build(), requestTimeoutMs, maxResponseBytes);
     }
 
-    AuthZenHttpClient(final CloseableHttpClient client, int maxResponseBytes) {
+    AuthZenHttpClient(final CloseableHttpClient client, int requestTimeoutMs, int maxResponseBytes) {
         this.client = client;
         this.maxResponseBytes = maxResponseBytes;
+        this.requestTimeoutMs = requestTimeoutMs;
+        if (requestTimeoutMs > 0) {
+            timer = new ScheduledThreadPoolExecutor(1, runnable -> {
+                Thread thread = new Thread(runnable, "zts-ext-pdp-http-timer");
+                thread.setDaemon(true);
+                return thread;
+            });
+            timer.setRemoveOnCancelPolicy(true);
+        } else {
+            timer = null;
+        }
     }
 
     /**
@@ -121,14 +140,29 @@ public class AuthZenHttpClient implements Closeable {
             request.setHeader(header.getKey(), header.getValue());
         }
 
+        // the socket timeout only bounds each read, and blocking reads ignore
+        // interrupts, so a pdp that trickles bytes is cut off by aborting the request
+        final AtomicBoolean timedOut = new AtomicBoolean();
+        final ScheduledFuture<?> abort = timer == null ? null : timer.schedule(() -> {
+            timedOut.set(true);
+            request.cancel();
+        }, requestTimeoutMs, TimeUnit.MILLISECONDS);
+
         HttpResult result;
         try {
             result = client.execute(request, response -> readResponse(response, request));
         } catch (InterruptedIOException ex) {
             throw new ExternalPdpException(ExternalPdpException.Code.TIMEOUT, "pdp request timed out", ex);
         } catch (IOException ex) {
+            if (timedOut.get()) {
+                throw new ExternalPdpException(ExternalPdpException.Code.TIMEOUT, "pdp request timed out", ex);
+            }
             throw new ExternalPdpException(ExternalPdpException.Code.UNAVAILABLE,
                     "pdp request failed: " + ex.getClass().getSimpleName(), ex);
+        } finally {
+            if (abort != null) {
+                abort.cancel(false);
+            }
         }
 
         if (result.tooLarge) {
@@ -167,6 +201,9 @@ public class AuthZenHttpClient implements Closeable {
 
     @Override
     public void close() {
+        if (timer != null) {
+            timer.shutdownNow();
+        }
         try {
             client.close();
         } catch (IOException ignored) {

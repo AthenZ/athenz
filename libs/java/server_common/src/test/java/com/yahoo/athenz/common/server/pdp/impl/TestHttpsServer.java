@@ -32,6 +32,7 @@ import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
@@ -48,7 +49,9 @@ import java.util.function.Function;
 
 /**
  * HTTPS test server with a freshly generated self-signed certificate whose
- * only SAN is "localhost". Handlers map a request body to a response.
+ * only SAN is the IP 127.0.0.1. It listens on 127.0.0.1 only and clients use
+ * the IP literal, so a connect never falls back to another address and a
+ * failed connect reports its own error. Handlers map a request body to a response.
  */
 final class TestHttpsServer implements AutoCloseable {
 
@@ -69,6 +72,7 @@ final class TestHttpsServer implements AutoCloseable {
     }
 
     private static final char[] PASSWORD = "changeit".toCharArray();
+    private static final String LOOPBACK = "127.0.0.1";
 
     private final HttpsServer server;
     private final ExecutorService executor = Executors.newCachedThreadPool();
@@ -77,15 +81,24 @@ final class TestHttpsServer implements AutoCloseable {
     final Map<String, Map<String, String>> lastHeaders = new ConcurrentHashMap<>();
 
     TestHttpsServer() throws Exception {
+        this(LOOPBACK, new GeneralName(GeneralName.iPAddress, LOOPBACK));
+    }
+
+    /**
+     * @param commonName the certificate CN
+     * @param subjectAltName the certificate SAN; a name other than 127.0.0.1 gives a
+     *      server whose certificate does not match the address clients connect to
+     */
+    TestHttpsServer(final String commonName, final GeneralName subjectAltName) throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         KeyPair keyPair = generator.generateKeyPair();
-        X500Name name = new X500Name("CN=localhost");
+        X500Name name = new X500Name("CN=" + commonName);
         JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(name, BigInteger.ONE,
                 new Date(System.currentTimeMillis() - 60000), new Date(System.currentTimeMillis() + 3600000),
                 name, keyPair.getPublic());
         builder.addExtension(Extension.subjectAlternativeName, false,
-                new GeneralNames(new GeneralName(GeneralName.dNSName, "localhost")));
+                new GeneralNames(subjectAltName));
         X509Certificate cert = new JcaX509CertificateConverter().getCertificate(
                 builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(keyPair.getPrivate())));
 
@@ -105,7 +118,7 @@ final class TestHttpsServer implements AutoCloseable {
         clientSslContext = SSLContext.getInstance("TLS");
         clientSslContext.init(null, tmf.getTrustManagers(), null);
 
-        server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
+        server = HttpsServer.create(new InetSocketAddress(InetAddress.getByName(LOOPBACK), 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(serverContext));
         server.setExecutor(executor);
         server.start();
@@ -120,7 +133,7 @@ final class TestHttpsServer implements AutoCloseable {
     }
 
     String baseUrl() {
-        return "https://localhost:" + port();
+        return "https://" + LOOPBACK + ":" + port();
     }
 
     void handle(final String path, final Function<String, Reply> handler) {
