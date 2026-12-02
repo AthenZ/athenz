@@ -119,6 +119,8 @@ public class ExternalPdpTokenProcessor implements Closeable {
     static final String DIFF_PDP_PERMIT_LEGACY_DENY = "pdp_permit_legacy_deny";
     static final String DIFF_TARGET_REJECT = "target_reject";
 
+    static final String MSG_TOO_MANY_CANDIDATES = "invalid_scope: too many roles for external policy evaluation";
+
     static final String EXCHANGE_IMPERSONATION = "impersonation";
     static final String EXCHANGE_DELEGATION = "delegation";
 
@@ -709,10 +711,13 @@ public class ExternalPdpTokenProcessor implements Closeable {
 
     void checkCandidateLimit(final Set<String> roles, final String caller, final String domainName,
             final String principalDomain) {
-        if (roles.size() > config.getMaxCandidateRoles()) {
-            throw requestError("invalid_scope: too many roles for external policy evaluation", caller,
-                    domainName, principalDomain);
+        if (exceedsCandidateLimit(roles)) {
+            throw requestError(MSG_TOO_MANY_CANDIDATES, caller, domainName, principalDomain);
         }
+    }
+
+    boolean exceedsCandidateLimit(final Set<String> roles) {
+        return roles.size() > config.getMaxCandidateRoles();
     }
 
     static Set<String> definedRoles(final DataCache data) {
@@ -1662,7 +1667,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
             try {
                 if (authoritativeSimulator == null) {
                     pr.evaluation = filterShadowEvaluation(ctx, principal, accessTokenRequest, principalDomain,
-                            caller, response, legacyRoles, audience, pr.requestId);
+                            response, legacyRoles, audience, pr.requestId);
                 } else {
                     authoritativeSimulator.processFlow(ctx, principal, accessTokenRequest, principalDomain, caller, pr);
                 }
@@ -1691,7 +1696,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
     // issued by the legacy path or, if it denied the request, the requested roles
 
     ExternalPdpEvaluation filterShadowEvaluation(final ResourceContext ctx, final Principal principal,
-            final AccessTokenRequest accessTokenRequest, final String principalDomain, final String caller,
+            final AccessTokenRequest accessTokenRequest, final String principalDomain,
             final AccessTokenResponse response, final Map<String, Set<String>> legacyRoles, final String audience,
             final String requestId) throws java.text.ParseException {
 
@@ -1705,7 +1710,12 @@ public class ExternalPdpTokenProcessor implements Closeable {
                 accessTokenRequest, requestId, audience, null, ExternalPdpMode.AUDIT),
                 AuthZenRequestBuilder.tokenResource(audience == null ? "" : audience, candidates.keySet()));
         for (Map.Entry<String, Set<String>> entry : candidates.entrySet()) {
-            checkCandidateLimit(entry.getValue(), caller, entry.getKey(), principalDomain);
+            // a shadow rejection is not a client request failure, so it is
+            // reported through the audit diff only and not the error metrics
+            if (exceedsCandidateLimit(entry.getValue())) {
+                throw new ResourceException(ResourceException.BAD_REQUEST,
+                        new ResourceError().code(ResourceException.BAD_REQUEST).message(MSG_TOO_MANY_CANDIDATES));
+            }
             final DataCache data = services.dataStore.getDataCache(entry.getKey());
             for (String role : entry.getValue()) {
                 evaluation.addRole(KEY_SUBJECT, entry.getKey(), role, data != null && isRoleDefined(data, role),

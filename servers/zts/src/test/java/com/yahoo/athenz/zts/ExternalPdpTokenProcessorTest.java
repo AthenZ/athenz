@@ -692,10 +692,33 @@ public class ExternalPdpTokenProcessorTest {
         assertEquals(pdp.requests.size(), 1);
 
         // AUDIT of FILTER reports the rejection without calling the pdp
+        // and without counting it as a failed client request
         processor.close();
+        List<String> metrics = new ArrayList<>();
+        zts.metric = new com.yahoo.athenz.common.metrics.impl.NoOpMetric() {
+            @Override
+            public void increment(String metric) {
+                metrics.add(metric);
+            }
+
+            @Override
+            public void increment(String metric, String requestDomainName, String principalDomainName) {
+                metrics.add(metric);
+            }
+
+            @Override
+            public void increment(String metric, final String... attributes) {
+                metrics.add(metric + Arrays.toString(attributes));
+            }
+        };
         enable(ExternalPdpMode.AUDIT, ExternalPdpConfig.PROP_MAX_CANDIDATE_ROLES, "1");
         assertNotNull(post(user(), scopeBody("coretech:domain")).getAccess_token());
         assertEquals(pdp.requests.size(), 1);
+        assertFalse(metrics.contains("ERROR"));
+        assertFalse(metrics.contains("error_400"));
+        assertTrue(metrics.stream().noneMatch(metric -> metric.endsWith("_error_400")));
+        assertTrue(metrics.contains(ExternalPdpTokenProcessor.METRIC_AUDIT_DIFF
+                + "[flow, access_token, outcome, target_reject]"));
     }
 
     @Test
