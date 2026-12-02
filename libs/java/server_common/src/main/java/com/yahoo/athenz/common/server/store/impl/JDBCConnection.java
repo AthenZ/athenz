@@ -384,42 +384,52 @@ public class JDBCConnection implements ObjectStoreConnection {
             + " WHERE gm.active=true AND gm.system_disabled=0 AND (gm.expiration IS NULL OR gm.expiration > ?)"
             + " AND gp.system_suspended=0"
             + " AND rm.active=true AND rm.system_disabled=0 AND (rm.expiration IS NULL OR rm.expiration > ?)),"
-            // assume_role assertions are looked up once per distinct role name and
-            // then matched back to the delegating roles by policy domain. Looking
-            // them up per role through the domain policies is much more expensive
-            // since common role names (e.g. admin) and domains with many policies
-            // cause the same assertions to be read over and over
-            + " delegating_names AS ("
-            + " SELECT DISTINCT dr.name FROM member_roles mr"
+            // assume_role assertions are looked up once per distinct role name. Only the
+            // assertion and policy ids are read from the index and matched back to the
+            // delegating roles by policy domain, so assertions for same-named roles in
+            // other domains (e.g. admin) never require their assertion or role rows to
+            // be read. The DISTINCT keywords make sure the CTEs are materialized
+            // instead of being merged into the outer queries
+            + " delegating_roles AS ("
+            + " SELECT DISTINCT dr.domain_id, dr.name FROM member_roles mr"
             + " JOIN role dr ON dr.role_id=mr.role_id AND dr.trust=''),"
-            + " trusted_roles AS ("
-            + " SELECT STRAIGHT_JOIN tr.role_id FROM delegating_names n"
+            + " delegating_names AS ("
+            + " SELECT DISTINCT name FROM delegating_roles),"
+            + " delegating_ids AS ("
+            + " SELECT DISTINCT STRAIGHT_JOIN da.assertion_id, dp.domain_id FROM delegating_names n"
             + " JOIN assertion da FORCE INDEX (idx_role_action_policy) ON da.role=n.name AND da.action='assume_role'"
             + " JOIN policy dp ON dp.policy_id=da.policy_id"
-            + " JOIN role dr ON dr.domain_id=dp.domain_id AND dr.name=da.role"
-            + " JOIN member_roles mr ON mr.role_id=dr.role_id"
-            + " JOIN domain dd ON dd.domain_id=dp.domain_id"
+            + " JOIN delegating_roles d ON d.domain_id=dp.domain_id AND d.name=da.role"
+            + " WHERE dp.active=true),"
+            + " trusted_roles AS ("
+            + " SELECT STRAIGHT_JOIN tr.role_id FROM delegating_ids i"
+            + " JOIN assertion da ON da.assertion_id=i.assertion_id"
+            + " JOIN domain dd ON dd.domain_id=i.domain_id"
             + " JOIN role tr ON tr.trust=dd.name"
             + " JOIN domain td ON td.domain_id=tr.domain_id"
-            + " WHERE da.effect='ALLOW' AND dp.active=true AND dr.trust=''"
+            + " WHERE da.effect='ALLOW'"
             + " AND CAST(CONCAT(td.name, ':role.', tr.name) AS BINARY) LIKE"
             + " CAST(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(da.resource,"
             + " '!', '!!'), '%', '!%'), '_', '!_'), '*', '%'), '?', '_') AS BINARY) ESCAPE '!'),"
             + " target_roles AS ("
             + " SELECT role_id FROM member_roles UNION SELECT role_id FROM trusted_roles),"
+            + " target_named AS ("
+            + " SELECT DISTINCT r.domain_id, r.name FROM target_roles t JOIN role r ON r.role_id=t.role_id),"
             + " target_names AS ("
-            + " SELECT DISTINCT r.name FROM target_roles t JOIN role r ON r.role_id=t.role_id)";
+            + " SELECT DISTINCT name FROM target_named)";
     // with an action, the assertions are looked up once per distinct role name and action
-    // so the number of rows read is bounded by the number of assertions with that action
-    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT = " SELECT STRAIGHT_JOIN"
-            + " d.name AS domain_name, r.name AS role_name, a.assertion_id, a.resource,"
-            + " a.action, a.effect, a.case_sensitive FROM target_names n"
+    // reading only the assertion and policy ids from the index. The full assertion rows
+    // are read only for the assertions whose policy domain matches one of the target roles
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT = ", target_ids AS ("
+            + " SELECT DISTINCT STRAIGHT_JOIN a.assertion_id, p.domain_id FROM target_names n"
             + " JOIN assertion a FORCE INDEX (idx_role_action_policy) ON a.role=n.name AND a.action=?";
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_JOINS = " JOIN policy p ON p.policy_id=a.policy_id"
-            + " JOIN role r ON r.domain_id=p.domain_id AND r.name=a.role"
-            + " JOIN target_roles t ON t.role_id=r.role_id"
-            + " JOIN domain d ON d.domain_id=r.domain_id"
-            + " WHERE p.active=true;";
+            + " JOIN target_named t ON t.domain_id=p.domain_id AND t.name=a.role"
+            + " WHERE p.active=true)"
+            + " SELECT STRAIGHT_JOIN d.name AS domain_name, a.role AS role_name, a.assertion_id,"
+            + " a.resource, a.action, a.effect, a.case_sensitive FROM target_ids i"
+            + " JOIN assertion a ON a.assertion_id=i.assertion_id"
+            + " JOIN domain d ON d.domain_id=i.domain_id;";
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION = SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT
             + SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_JOINS;
     // the first comparison uses the case-insensitive collation so the index can be used
