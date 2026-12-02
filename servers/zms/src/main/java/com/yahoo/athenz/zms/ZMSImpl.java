@@ -11223,9 +11223,11 @@ public class ZMSImpl implements Authorizer, KeyStore, ZMSHandler {
         validate(principal, TYPE_PRINCIPAL_NAME, caller);
         principal = normalizeDomainAliasUser(principal.toLowerCase());
 
+        // we keep the action case as is since the store matches actions
+        // with upper case characters case-sensitively
+
         if (action != null) {
             validate(action, TYPE_COMPOUND_NAME, caller);
-            action = action.toLowerCase();
         }
 
         return dbService.getResourceAccessList(principal, action, filter);
