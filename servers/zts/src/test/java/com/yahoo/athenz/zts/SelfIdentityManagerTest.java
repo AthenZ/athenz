@@ -16,6 +16,7 @@
 package com.yahoo.athenz.zts;
 
 import com.yahoo.athenz.auth.util.Crypto;
+import com.yahoo.athenz.common.metrics.Metric;
 import com.yahoo.athenz.common.server.ServerResourceException;
 import com.yahoo.athenz.common.server.identity.SelfIdentityStore;
 import org.bouncycastle.asn1.x500.X500Name;
@@ -110,7 +111,7 @@ public class SelfIdentityManagerTest {
         TestIssuer issuer = new TestIssuer();
         issuer.caBundle = caPem;
 
-        SelfIdentityManager manager = new SelfIdentityManager(store, issuer);
+        SelfIdentityManager manager = new SelfIdentityManager(store, issuer, Mockito.mock(Metric.class));
         manager.start();
         try {
             ArgumentCaptor<PrivateKey> keyCaptor = ArgumentCaptor.forClass(PrivateKey.class);
@@ -151,7 +152,7 @@ public class SelfIdentityManagerTest {
         issuer.includeChain = true;
         issuer.caBundle = caPem;
 
-        SelfIdentityManager manager = new SelfIdentityManager(store, issuer);
+        SelfIdentityManager manager = new SelfIdentityManager(store, issuer, Mockito.mock(Metric.class));
         X509Certificate cert = manager.refreshIdentity();
 
         assertEquals(issuer.expiryMins, 360);
@@ -174,7 +175,7 @@ public class SelfIdentityManagerTest {
         SelfIdentityStore store = Mockito.mock(SelfIdentityStore.class);
         TestIssuer issuer = new TestIssuer();
 
-        SelfIdentityManager manager = new SelfIdentityManager(store, issuer);
+        SelfIdentityManager manager = new SelfIdentityManager(store, issuer, Mockito.mock(Metric.class));
         manager.refreshIdentity();
         assertEquals(capturedCaCerts(store), Collections.emptyList());
 
@@ -189,24 +190,25 @@ public class SelfIdentityManagerTest {
         SelfIdentityStore store = Mockito.mock(SelfIdentityStore.class);
 
         System.setProperty(ZTSConsts.ZTS_PROP_SELF_IDENTITY_SPIFFE_URI_FORMAT, "Basic");
-        assertEquals(new SelfIdentityManager(store, new TestIssuer()).spiffeUri, "spiffe://sys.auth/sa/zts");
+        assertEquals(new SelfIdentityManager(store, new TestIssuer(), Mockito.mock(Metric.class)).spiffeUri,
+                "spiffe://sys.auth/sa/zts");
 
         System.setProperty(ZTSConsts.ZTS_PROP_SELF_IDENTITY_SPIFFE_URI_FORMAT, "trust_domain");
-        assertEquals(new SelfIdentityManager(store, new TestIssuer()).spiffeUri,
+        assertEquals(new SelfIdentityManager(store, new TestIssuer(), Mockito.mock(Metric.class)).spiffeUri,
                 "spiffe://athenz.io/ns/default/sa/sys.auth.zts");
 
         // no spiffe uri is included in the request
 
         System.setProperty(ZTSConsts.ZTS_PROP_SELF_IDENTITY_SPIFFE_URI_FORMAT, "none");
         TestIssuer issuer = new TestIssuer();
-        SelfIdentityManager manager = new SelfIdentityManager(store, issuer);
+        SelfIdentityManager manager = new SelfIdentityManager(store, issuer, Mockito.mock(Metric.class));
         assertNull(manager.spiffeUri);
         manager.refreshIdentity();
         assertTrue(Crypto.extractX509CSRURIs(Crypto.getPKCS10CertRequest(issuer.csr)).isEmpty());
 
         System.setProperty(ZTSConsts.ZTS_PROP_SELF_IDENTITY_SPIFFE_URI_FORMAT, "unknown");
         ServerResourceException ex = expectThrows(ServerResourceException.class,
-                () -> new SelfIdentityManager(store, new TestIssuer()));
+                () -> new SelfIdentityManager(store, new TestIssuer(), Mockito.mock(Metric.class)));
         assertTrue(ex.getMessage().contains("unsupported"));
     }
 
@@ -214,7 +216,8 @@ public class SelfIdentityManagerTest {
     public void testInvalidKeyAlgorithm() {
         System.setProperty(ZTSConsts.ZTS_PROP_SELF_IDENTITY_KEY_ALGORITHM, "DSA");
         ServerResourceException ex = expectThrows(ServerResourceException.class,
-                () -> new SelfIdentityManager(Mockito.mock(SelfIdentityStore.class), new TestIssuer()));
+                () -> new SelfIdentityManager(Mockito.mock(SelfIdentityStore.class), new TestIssuer(),
+                        Mockito.mock(Metric.class)));
         assertTrue(ex.getMessage().contains("unsupported"));
     }
 
@@ -227,7 +230,7 @@ public class SelfIdentityManagerTest {
 
         SelfIdentityManager manager = new SelfIdentityManager(store, (domain, service, csr, expiry) -> {
             throw new ServerResourceException(ServerResourceException.BAD_REQUEST, "Invalid CSR - spiffe uri mismatch");
-        });
+        }, Mockito.mock(Metric.class));
         ServerResourceException ex = expectThrows(ServerResourceException.class, manager::start);
         assertEquals(ex.getCode(), ServerResourceException.BAD_REQUEST);
         assertTrue(ex.getMessage().contains("spiffe uri mismatch"));
@@ -238,7 +241,7 @@ public class SelfIdentityManagerTest {
         // failure to store the identity
 
         Mockito.doThrow(new IllegalStateException("disk full")).when(store).storeIdentity(any(), any(), any());
-        manager = new SelfIdentityManager(store, new TestIssuer());
+        manager = new SelfIdentityManager(store, new TestIssuer(), Mockito.mock(Metric.class));
         ex = expectThrows(ServerResourceException.class, manager::start);
         assertTrue(ex.getMessage().contains("disk full"));
         assertEquals(ex.getCode(), ServerResourceException.INTERNAL_SERVER_ERROR);
@@ -248,7 +251,7 @@ public class SelfIdentityManagerTest {
     public void testValidateCertificate() throws Exception {
 
         SelfIdentityManager manager = new SelfIdentityManager(Mockito.mock(SelfIdentityStore.class),
-                new TestIssuer());
+                new TestIssuer(), Mockito.mock(Metric.class));
         PrivateKey key = Crypto.generateRSAPrivateKey(2048);
 
         X509Certificate otherName = issue(key, "cn=sys.auth.other", 60);
@@ -272,7 +275,8 @@ public class SelfIdentityManagerTest {
     public void testRefreshTask() throws Exception {
 
         SelfIdentityStore store = Mockito.mock(SelfIdentityStore.class);
-        SelfIdentityManager manager = new SelfIdentityManager(store, new TestIssuer());
+        Metric metric = Mockito.mock(Metric.class);
+        SelfIdentityManager manager = new SelfIdentityManager(store, new TestIssuer(), metric);
         ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
         manager.scheduler = scheduler;
 
@@ -288,14 +292,16 @@ public class SelfIdentityManagerTest {
         manager.refreshTask();
         Mockito.verify(store, Mockito.times(2)).storeIdentity(any(), any(), any());
         assertNotEquals(capturedCertChain(store).get(0), firstCert);
+        Mockito.verifyNoInteractions(metric);
 
-        // a failed refresh retries after the retry interval
+        // a failed refresh is reported with a metric and retried after the retry interval
 
         Mockito.doThrow(new ServerResourceException(ServerResourceException.INTERNAL_SERVER_ERROR, "disk full"))
                 .when(store).storeIdentity(any(), any(), any());
         manager.refreshTask();
         Mockito.verify(scheduler).schedule(any(Runnable.class), eq(TimeUnit.MINUTES.toMillis(5)),
                 eq(TimeUnit.MILLISECONDS));
+        Mockito.verify(metric).increment(SelfIdentityManager.METRIC_REFRESH_FAILURE);
 
         // nothing is scheduled once the scheduler has been shut down
 
@@ -305,13 +311,38 @@ public class SelfIdentityManagerTest {
     }
 
     @Test
+    public void testRefreshTaskError() throws Exception {
+
+        SelfIdentityStore store = Mockito.mock(SelfIdentityStore.class);
+        Metric metric = Mockito.mock(Metric.class);
+        SelfIdentityManager manager = new SelfIdentityManager(store, new TestIssuer(), metric);
+        ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
+        manager.scheduler = scheduler;
+
+        // errors are handled like exceptions so the refresh is not stopped
+
+        Mockito.doThrow(new NoClassDefFoundError("missing class")).when(store).storeIdentity(any(), any(), any());
+        manager.refreshTask();
+        Mockito.verify(metric).increment(SelfIdentityManager.METRIC_REFRESH_FAILURE);
+        Mockito.verify(scheduler).schedule(any(Runnable.class), eq(TimeUnit.MINUTES.toMillis(5)),
+                eq(TimeUnit.MILLISECONDS));
+
+        // the next refresh is scheduled even if the failure cannot be reported
+
+        Mockito.doThrow(new IllegalStateException("metric failure")).when(metric).increment(any(String.class));
+        expectThrows(IllegalStateException.class, manager::refreshTask);
+        Mockito.verify(scheduler, Mockito.times(2)).schedule(any(Runnable.class), eq(TimeUnit.MINUTES.toMillis(5)),
+                eq(TimeUnit.MILLISECONDS));
+    }
+
+    @Test
     public void testRefreshInterval() throws Exception {
 
         // invalid values fall back to the default interval
 
         System.setProperty(ZTSConsts.ZTS_PROP_SELF_IDENTITY_REFRESH_INTERVAL_MINS, "0");
         SelfIdentityManager manager = new SelfIdentityManager(Mockito.mock(SelfIdentityStore.class),
-                new TestIssuer());
+                new TestIssuer(), Mockito.mock(Metric.class));
         assertEquals(manager.refreshIntervalMillis, TimeUnit.MINUTES.toMillis(1440));
 
         // the configured interval is used as is, both when it is shorter than
@@ -319,7 +350,8 @@ public class SelfIdentityManagerTest {
 
         for (int intervalMins : new int[] { 60, 2880 }) {
             System.setProperty(ZTSConsts.ZTS_PROP_SELF_IDENTITY_REFRESH_INTERVAL_MINS, Integer.toString(intervalMins));
-            manager = new SelfIdentityManager(Mockito.mock(SelfIdentityStore.class), new TestIssuer());
+            manager = new SelfIdentityManager(Mockito.mock(SelfIdentityStore.class), new TestIssuer(),
+                    Mockito.mock(Metric.class));
             ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
             manager.scheduler = scheduler;
             manager.refreshTask();
@@ -330,7 +362,8 @@ public class SelfIdentityManagerTest {
 
     @Test
     public void testCloseWithoutStart() throws Exception {
-        new SelfIdentityManager(Mockito.mock(SelfIdentityStore.class), new TestIssuer()).close();
+        new SelfIdentityManager(Mockito.mock(SelfIdentityStore.class), new TestIssuer(),
+                Mockito.mock(Metric.class)).close();
     }
 
     private X509Certificate issue(PrivateKey key, final String subject, int validityMins) throws Exception {
@@ -340,7 +373,8 @@ public class SelfIdentityManagerTest {
 
     private void assertIssueFails(SelfIdentityStore store, Identity identity, final String message)
             throws ServerResourceException {
-        SelfIdentityManager manager = new SelfIdentityManager(store, (domain, service, csr, expiry) -> identity);
+        SelfIdentityManager manager = new SelfIdentityManager(store, (domain, service, csr, expiry) -> identity,
+                Mockito.mock(Metric.class));
         ServerResourceException ex = expectThrows(ServerResourceException.class, manager::start);
         assertTrue(ex.getMessage().contains(message), ex.getMessage());
         assertEquals(ex.getCode(), ServerResourceException.INTERNAL_SERVER_ERROR);

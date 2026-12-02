@@ -21,7 +21,8 @@ The feature is disabled unless a self identity store is configured.
    cannot be issued or stored, ZTS fails to start.
 4. A new key pair and certificate are issued at the configured refresh
    interval. If a refresh fails, the current certificate keeps being used and
-   the refresh is retried every 5 minutes.
+   the refresh is retried every 5 minutes. Every failed refresh increments the
+   `self_identity_refresh_failure` metric, so alerts can be set up on it.
 
 ## Issuance Rules
 

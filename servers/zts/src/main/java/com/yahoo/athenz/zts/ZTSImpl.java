@@ -1097,7 +1097,7 @@ public class ZTSImpl implements ZTSHandler {
 
         try {
             selfIdentityManager = new SelfIdentityManager(storeFactory.create(),
-                    this::generateServiceX509Certificate);
+                    this::generateServiceX509Certificate, metric);
             selfIdentityManager.start();
         } catch (ServerResourceException ex) {
             LOGGER.error("Unable to initialize self identity", ex);

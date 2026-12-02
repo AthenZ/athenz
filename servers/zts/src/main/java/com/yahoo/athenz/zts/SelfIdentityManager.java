@@ -17,6 +17,7 @@ package com.yahoo.athenz.zts;
 
 import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.common.ServerCommonConsts;
+import com.yahoo.athenz.common.metrics.Metric;
 import com.yahoo.athenz.common.server.ServerResourceException;
 import com.yahoo.athenz.common.server.identity.SelfIdentityStore;
 import com.yahoo.athenz.common.server.util.ConfigProperties;
@@ -71,6 +72,8 @@ public class SelfIdentityManager {
     static final int DEFAULT_REFRESH_INTERVAL_MINS = 1440;
     static final long RETRY_INTERVAL_MILLIS = TimeUnit.MINUTES.toMillis(5);
 
+    static final String METRIC_REFRESH_FAILURE = "self_identity_refresh_failure";
+
     /**
      * Generates a service certificate according to the server's
      * service certificate policy.
@@ -83,16 +86,19 @@ public class SelfIdentityManager {
 
     private final SelfIdentityStore store;
     private final CertIssuer certIssuer;
+    private final Metric metric;
     final int certExpiryMins;
     final long refreshIntervalMillis;
     final String keyAlgorithm;
     final String spiffeUri;
     ScheduledExecutorService scheduler;
 
-    SelfIdentityManager(SelfIdentityStore store, CertIssuer certIssuer) throws ServerResourceException {
+    SelfIdentityManager(SelfIdentityStore store, CertIssuer certIssuer, Metric metric)
+            throws ServerResourceException {
 
         this.store = store;
         this.certIssuer = certIssuer;
+        this.metric = metric;
 
         // invalid and non-positive values fall back to 0 (server default)
 
@@ -243,17 +249,21 @@ public class SelfIdentityManager {
     void refreshTask() {
 
         // keep using the current certificate until it expires and
-        // retry with a shorter interval if the refresh fails
+        // retry with a shorter interval if the refresh fails. we catch
+        // all throwables and always schedule the next refresh since an
+        // uncaught error would silently stop all future refreshes
 
-        long delayMillis = refreshIntervalMillis;
+        long delayMillis = RETRY_INTERVAL_MILLIS;
         try {
             refreshIdentity();
-        } catch (Exception ex) {
-            LOGGER.error("Unable to refresh self identity certificate, retrying in {} ms: {}",
-                    RETRY_INTERVAL_MILLIS, ex.getMessage());
-            delayMillis = RETRY_INTERVAL_MILLIS;
+            delayMillis = refreshIntervalMillis;
+        } catch (Throwable ex) {
+            LOGGER.error("Unable to refresh self identity certificate, retrying in {} ms",
+                    RETRY_INTERVAL_MILLIS, ex);
+            metric.increment(METRIC_REFRESH_FAILURE);
+        } finally {
+            scheduleRefresh(delayMillis);
         }
-        scheduleRefresh(delayMillis);
     }
 
     private static ServerResourceException error(final String message) {
