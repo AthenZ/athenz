@@ -126,12 +126,26 @@ var _normalizeParts = function (route, data) {
         parts.query.requestId = this.request.requestId;
     }
     route.inputs &&
-        route.inputs.forEach(function (item) {
+        route.inputs.forEach((item) => {
             var name = item.name;
             var value = data[name];
             if (value) {
                 if (item.header) {
-                    options.headers[item.header.toLowerCase()] = value;
+                    var header = item.header.toLowerCase();
+                    // Only ZMS understands the audit reference encoding header.
+                    if (
+                        this.apiName === 'ZMS' &&
+                        header === 'y-audit-ref' &&
+                        /[^\x00-\x7f]/.test(value)
+                    ) {
+                        options.headers[header] = Buffer.from(
+                            value,
+                            'utf8'
+                        ).toString('base64');
+                        options.headers['y-audit-ref-encoding'] = 'base64';
+                    } else {
+                        options.headers[header] = value;
+                    }
                     delete data[name];
                 }
                 if (item.queryParam) {
@@ -256,6 +270,7 @@ var generate = function (rdl, apiHost, mHeaders, requestOpts) {
             return new RDLRest(req, headers);
         }
         this.apiHost = apiHost;
+        this.apiName = rdl.name;
         this.request = req;
         this.headers = headers || mHeaders;
         this.requestOpts = requestOpts || {

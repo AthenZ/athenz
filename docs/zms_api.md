@@ -34,6 +34,14 @@ authorize ("create", "{parent}:domain");
 This indicates that the principal requesting to create subdomain called athens.ci
 must have grant rights to action "create" for resource called "domain" in domain "athens".
 
+## Unicode Audit References
+
+For a non-ASCII justification, the UI sends its UTF-8 bytes as standard Base64 in
+`Y-Audit-Ref` and sets `Y-Audit-Ref-Encoding: base64`. ZMS decodes it before
+validation and storage. Unmarked audit references keep their literal meaning.
+Upgrade ZMS before the UI so older servers do not record the encoded text.
+Storing four-byte characters such as `𠮷` requires `utf8mb4` audit columns in MySQL.
+
 ## API Documentation
 
 Please refer to the [ZMS OpenAPI documentation](https://athenz.github.io/athenz/api/index.html?server=zms)
