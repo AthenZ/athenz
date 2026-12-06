@@ -417,37 +417,30 @@ public class JDBCConnection implements ObjectStoreConnection {
             + " SELECT DISTINCT r.domain_id, r.name FROM target_roles t JOIN role r ON r.role_id=t.role_id),"
             + " target_names AS ("
             + " SELECT DISTINCT name FROM target_named)";
-    // with an action, the assertions are looked up once per distinct role name and action
+    // the assertions are looked up once per distinct role name (and action if specified)
     // reading only the assertion and policy ids from the index. The full assertion rows
     // are read only for the assertions whose policy domain matches one of the target roles
-    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT = ", target_ids AS ("
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_IDS_SELECT = ", target_ids AS ("
             + " SELECT DISTINCT STRAIGHT_JOIN a.assertion_id, p.domain_id FROM target_names n"
-            + " JOIN assertion a FORCE INDEX (idx_role_action_policy) ON a.role=n.name AND a.action=?";
-    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_JOINS = " JOIN policy p ON p.policy_id=a.policy_id"
+            + " JOIN assertion a FORCE INDEX (idx_role_action_policy) ON a.role=n.name";
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_IDS_JOINS = " JOIN policy p ON p.policy_id=a.policy_id"
             + " JOIN target_named t ON t.domain_id=p.domain_id AND t.name=a.role"
             + " WHERE p.active=true)"
             + " SELECT STRAIGHT_JOIN d.name AS domain_name, a.role AS role_name, a.assertion_id,"
             + " a.resource, a.action, a.effect, a.case_sensitive FROM target_ids i"
             + " JOIN assertion a ON a.assertion_id=i.assertion_id"
             + " JOIN domain d ON d.domain_id=i.domain_id;";
-    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION = SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT
-            + SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_JOINS;
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION = SQL_LIST_PRINCIPAL_ASSERTIONS_IDS_SELECT
+            + " AND a.action=?" + SQL_LIST_PRINCIPAL_ASSERTIONS_IDS_JOINS;
     // the first comparison uses the case-insensitive collation so the index can be used
     // and the second one enforces the exact case match. The column must be cast as well
     // since otherwise MySQL merges both equality conditions and ignores the binary one
     private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_QUERY_ACTION_CASE_SENSITIVE =
-            SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_SELECT + " AND CAST(a.action AS BINARY)=CAST(? AS BINARY)"
-            + SQL_LIST_PRINCIPAL_ASSERTIONS_ACTION_JOINS;
-    // without an action, the assertions are looked up through the active policies
-    // of the target role domains
-    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION = " SELECT d.name AS domain_name,"
-            + " r.name AS role_name, a.assertion_id, a.resource, a.action, a.effect, a.case_sensitive"
-            + " FROM target_roles t"
-            + " JOIN role r ON r.role_id=t.role_id"
-            + " JOIN domain d ON d.domain_id=r.domain_id"
-            + " JOIN policy p ON p.domain_id=r.domain_id AND p.active=true"
-            + " JOIN assertion a FORCE INDEX (idx_policy_role_action) ON a.policy_id=p.policy_id AND a.role=r.name"
-            + " AND a.action!='assume_role';";
+            SQL_LIST_PRINCIPAL_ASSERTIONS_IDS_SELECT + " AND a.action=? AND CAST(a.action AS BINARY)=CAST(? AS BINARY)"
+            + SQL_LIST_PRINCIPAL_ASSERTIONS_IDS_JOINS;
+    // without an action, all assertions except assume_role are returned
+    private static final String SQL_LIST_PRINCIPAL_ASSERTIONS_NO_ACTION = SQL_LIST_PRINCIPAL_ASSERTIONS_IDS_SELECT
+            + " AND a.action!='assume_role'" + SQL_LIST_PRINCIPAL_ASSERTIONS_IDS_JOINS;
     private static final String SQL_GET_QUOTA = "SELECT * FROM quota WHERE domain_id=?;";
     private static final String SQL_INSERT_QUOTA = "INSERT INTO quota (domain_id, role, role_member, "
             + "policy, assertion, service, service_host, public_key, entity, subdomain, principal_group, principal_group_member) "
