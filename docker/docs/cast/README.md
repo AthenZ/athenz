@@ -82,8 +82,8 @@ asciinema rec --overwrite --title='Athenz Acceptance Test Demo' "${CAST_DIR}/ath
 
 <a id="markdown-about-asciinema" name="about-asciinema"></a>
 ## About asciinema
-- [Installation - asciinema](https://asciinema.org/docs/installation)
-- [Usage - asciinema](https://asciinema.org/docs/usage)
+- [Installation - asciinema](https://docs.asciinema.org/manual/cli/installation/)
+- [Usage - asciinema](https://docs.asciinema.org/manual/cli/quick-start/)
 - Installation note
     ```bash
     cd $HOME
