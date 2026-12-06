@@ -46,7 +46,7 @@
     1. make sure to click `SAVE CHANGES` button at the bottom
     1. copy `Client ID` in `Settings` (e.g. `hpnaS7d6NmBHx4QdejenfY4kgx4RdTPH`)
     1. make sure `Connections > github` is `ON`
-1. Setup an API in auth0. [Set Up an API](https://auth0.com/docs/getting-started/set-up-api)
+1. Setup an API in auth0. [Set Up an API](https://auth0.com/docs/get-started/auth0-overview/set-up-apis)
     1. sample configuration
         ```
         Name: Athenz-ZMS-API
@@ -377,7 +377,7 @@ For example, if we want to allow users to create top level domain via our exampl
 
 <a id="markdown-reference" name="reference"></a>
 ## Reference
-- [Auth0 JavaScript SDK Quickstarts: Login](https://auth0.com/docs/quickstart/spa/vanillajs/01-login)
-- [Auth0 JavaScript SDK Quickstarts: Calling an API](https://auth0.com/docs/quickstart/spa/vanillajs/02-calling-an-api)
+- [Auth0 JavaScript SDK Quickstarts: Login](https://auth0.com/docs/quickstart/spa/vanillajs)
+- [Auth0 JavaScript SDK Quickstarts: Calling an API](https://auth0.com/docs/quickstart/spa/vanillajs)
 - [Execute an Authorization Code Grant Flow with PKCE](https://auth0.com/docs/api-auth/tutorials/authorization-code-grant-pkce)
 - [Authentication API Explorer](https://auth0.com/docs/api/authentication?http#social)
