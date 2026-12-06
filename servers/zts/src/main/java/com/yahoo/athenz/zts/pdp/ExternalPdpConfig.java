@@ -34,6 +34,7 @@ public final class ExternalPdpConfig {
     public static final String PROP_AUDIT_TARGET = PROP_PREFIX + "audit_target";
     public static final String PROP_ENDPOINT = PROP_PREFIX + "endpoint";
     public static final String PROP_FLOWS = PROP_PREFIX + "flows";
+    static final String DEFAULT_FLOWS = "access_token,token_exchange,jag";
     public static final String PROP_TIMEOUT_MS = PROP_PREFIX + "timeout_ms";
     public static final String PROP_MAX_CONCURRENCY = PROP_PREFIX + "max_concurrency";
     public static final String PROP_AUDIT_QUEUE_SIZE = PROP_PREFIX + "audit_queue_size";
@@ -70,24 +71,28 @@ public final class ExternalPdpConfig {
         if (auditTarget != ExternalPdpMode.FILTER && auditTarget != ExternalPdpMode.AUTHORITATIVE) {
             throw new IllegalArgumentException("Invalid " + PROP_AUDIT_TARGET + ": " + auditTarget);
         }
-        endpoint = System.getProperty(PROP_ENDPOINT, "");
+        endpoint = propertyValue(PROP_ENDPOINT, "");
         if (mode != ExternalPdpMode.DISABLED && endpoint.isEmpty()) {
             throw new IllegalArgumentException(PROP_ENDPOINT + " is required when " + PROP_MODE + " is " + mode);
         }
-        flows = parseFlows(System.getProperty(PROP_FLOWS, "access_token,token_exchange,jag"));
+        flows = parseFlows(propertyValue(PROP_FLOWS, DEFAULT_FLOWS));
         timeoutMs = parsePositiveInt(PROP_TIMEOUT_MS, 500);
         maxConcurrency = parsePositiveInt(PROP_MAX_CONCURRENCY, 64);
         auditQueueSize = parsePositiveInt(PROP_AUDIT_QUEUE_SIZE, 1000);
-        failOpen = Boolean.parseBoolean(System.getProperty(PROP_FAIL_OPEN, "false"));
+        failOpen = parseBoolean(PROP_FAIL_OPEN, false);
         failOpenMaxExpiresIn = parsePositiveInt(PROP_FAIL_OPEN_MAX_EXPIRES_IN, 300);
-        requireDefinedRoles = Boolean.parseBoolean(System.getProperty(PROP_REQUIRE_DEFINED_ROLES, "true"));
+        requireDefinedRoles = parseBoolean(PROP_REQUIRE_DEFINED_ROLES, true);
         maxCandidateRoles = parsePositiveInt(PROP_MAX_CANDIDATE_ROLES, 64);
-        claimsEnabled = Boolean.parseBoolean(System.getProperty(PROP_CLAIMS_ENABLED, "false"));
-        claimsAllowed = Collections.unmodifiableList(parseList(System.getProperty(PROP_CLAIMS_ALLOWED, "")));
+        claimsEnabled = parseBoolean(PROP_CLAIMS_ENABLED, false);
+        claimsAllowed = Collections.unmodifiableList(parseList(propertyValue(PROP_CLAIMS_ALLOWED, "")));
+        if (claimsEnabled && claimsAllowed.isEmpty()) {
+            throw new IllegalArgumentException(PROP_CLAIMS_ALLOWED + " is required when " + PROP_CLAIMS_ENABLED
+                    + " is true (use * to allow any non-reserved claim)");
+        }
         claimsReservedExtra = Collections.unmodifiableSet(new HashSet<>(
-                parseList(System.getProperty(PROP_CLAIMS_RESERVED_EXTRA, ""))));
+                parseList(propertyValue(PROP_CLAIMS_RESERVED_EXTRA, ""))));
         claimsMaxBytes = parsePositiveInt(PROP_CLAIMS_MAX_BYTES, 2048);
-        claimsStrict = Boolean.parseBoolean(System.getProperty(PROP_CLAIMS_STRICT, "true"));
+        claimsStrict = parseBoolean(PROP_CLAIMS_STRICT, true);
     }
 
     /**
@@ -107,8 +112,20 @@ public final class ExternalPdpConfig {
         return parseMode(PROP_MODE, "DISABLED");
     }
 
+    // a property that is present but blank is treated as unset, so an empty
+    // placeholder in the config file never changes behavior
+
+    static String propertyValue(final String property, final String defaultValue) {
+        final String value = System.getProperty(property);
+        return value == null || value.trim().isEmpty() ? defaultValue : value.trim();
+    }
+
+    static boolean parseBoolean(final String property, boolean defaultValue) {
+        return Boolean.parseBoolean(propertyValue(property, Boolean.toString(defaultValue)));
+    }
+
     static ExternalPdpMode parseMode(final String property, final String defaultValue) {
-        final String value = System.getProperty(property, defaultValue).trim().toUpperCase(Locale.ROOT);
+        final String value = propertyValue(property, defaultValue).toUpperCase(Locale.ROOT);
         try {
             return ExternalPdpMode.valueOf(value);
         } catch (IllegalArgumentException ex) {
@@ -118,7 +135,8 @@ public final class ExternalPdpConfig {
 
     static Set<ExternalPdpFlow> parseFlows(final String value) {
         Set<ExternalPdpFlow> result = EnumSet.noneOf(ExternalPdpFlow.class);
-        for (String name : parseList(value)) {
+        List<String> names = parseList(value);
+        for (String name : names.isEmpty() ? parseList(DEFAULT_FLOWS) : names) {
             ExternalPdpFlow flow = ExternalPdpFlow.fromConfigName(name);
             if (flow == null) {
                 throw new IllegalArgumentException("Invalid " + PROP_FLOWS + " entry: " + name);
@@ -129,13 +147,13 @@ public final class ExternalPdpConfig {
     }
 
     static int parsePositiveInt(final String property, int defaultValue) {
-        final String value = System.getProperty(property);
+        final String value = propertyValue(property, null);
         if (value == null) {
             return defaultValue;
         }
         int result;
         try {
-            result = Integer.parseInt(value.trim());
+            result = Integer.parseInt(value);
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("Invalid " + property + ": " + value, ex);
         }

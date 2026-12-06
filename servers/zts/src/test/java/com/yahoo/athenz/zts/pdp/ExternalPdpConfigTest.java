@@ -51,7 +51,23 @@ public class ExternalPdpConfigTest {
 
     @Test
     public void testDefaults() {
-        ExternalPdpConfig config = ExternalPdpConfig.fromSystemProperties();
+        assertDefaults(ExternalPdpConfig.fromSystemProperties());
+    }
+
+    @Test
+    public void testBlankValuesUseDefaults() {
+        for (String blank : new String[] { "", "  " }) {
+            for (String prop : PROPS) {
+                System.setProperty(prop, blank);
+            }
+            assertDefaults(ExternalPdpConfig.fromSystemProperties());
+        }
+        // a list with only separators is the same as an empty list
+        System.setProperty(ExternalPdpConfig.PROP_FLOWS, " , ");
+        assertEquals(ExternalPdpConfig.fromSystemProperties().getFlows(), EnumSet.allOf(ExternalPdpFlow.class));
+    }
+
+    private static void assertDefaults(ExternalPdpConfig config) {
         assertEquals(config.getMode(), ExternalPdpMode.DISABLED);
         assertEquals(config.getAuditTarget(), ExternalPdpMode.FILTER);
         assertEquals(config.getEndpoint(), "");
@@ -111,6 +127,17 @@ public class ExternalPdpConfigTest {
     @Test
     public void testModeFromSystemProperties() {
         assertEquals(ExternalPdpConfig.modeFromSystemProperties(), ExternalPdpMode.DISABLED);
+        // present but empty is treated as unset
+        System.setProperty(ExternalPdpConfig.PROP_MODE, "");
+        assertEquals(ExternalPdpConfig.modeFromSystemProperties(), ExternalPdpMode.DISABLED);
+        System.setProperty(ExternalPdpConfig.PROP_MODE, "  ");
+        assertEquals(ExternalPdpConfig.modeFromSystemProperties(), ExternalPdpMode.DISABLED);
+        System.setProperty(ExternalPdpConfig.PROP_MODE, "AUDIT");
+        System.setProperty(ExternalPdpConfig.PROP_ENDPOINT, "class://fake");
+        System.setProperty(ExternalPdpConfig.PROP_AUDIT_TARGET, "");
+        assertEquals(ExternalPdpConfig.fromSystemProperties().getAuditTarget(), ExternalPdpMode.FILTER);
+        System.clearProperty(ExternalPdpConfig.PROP_AUDIT_TARGET);
+        System.clearProperty(ExternalPdpConfig.PROP_ENDPOINT);
         System.setProperty(ExternalPdpConfig.PROP_MODE, " authoritative ");
         assertEquals(ExternalPdpConfig.modeFromSystemProperties(), ExternalPdpMode.AUTHORITATIVE);
         System.setProperty(ExternalPdpConfig.PROP_MODE, "augment");
@@ -140,6 +167,15 @@ public class ExternalPdpConfigTest {
         assertThrows(IllegalArgumentException.class, ExternalPdpConfig::fromSystemProperties);
         System.setProperty(ExternalPdpConfig.PROP_TIMEOUT_MS, "0");
         assertThrows(IllegalArgumentException.class, ExternalPdpConfig::fromSystemProperties);
+        System.clearProperty(ExternalPdpConfig.PROP_TIMEOUT_MS);
+
+        // claims need an explicit allow list
+        System.setProperty(ExternalPdpConfig.PROP_CLAIMS_ENABLED, "true");
+        assertThrows(IllegalArgumentException.class, ExternalPdpConfig::fromSystemProperties);
+        System.setProperty(ExternalPdpConfig.PROP_CLAIMS_ALLOWED, " , ");
+        assertThrows(IllegalArgumentException.class, ExternalPdpConfig::fromSystemProperties);
+        System.setProperty(ExternalPdpConfig.PROP_CLAIMS_ALLOWED, "*");
+        assertEquals(ExternalPdpConfig.fromSystemProperties().getClaimsAllowed(), List.of("*"));
     }
 
     @Test

@@ -44,6 +44,7 @@ public class ExternalPdpContextTest {
                     .executor(executor)
                     .connectTimeoutMs(100)
                     .readTimeoutMs(200)
+                    .timeoutMs(300)
                     .maxConnections(8)
                     .build();
             assertEquals(context.getEndpoint(), "https://pdp.athenz.io");
@@ -53,6 +54,7 @@ public class ExternalPdpContextTest {
             assertSame(context.getExecutor(), executor);
             assertEquals(context.getConnectTimeoutMs(), 100);
             assertEquals(context.getReadTimeoutMs(), 200);
+            assertEquals(context.getTimeoutMs(), 300);
             assertEquals(context.getMaxConnections(), 8);
         } finally {
             executor.shutdownNow();

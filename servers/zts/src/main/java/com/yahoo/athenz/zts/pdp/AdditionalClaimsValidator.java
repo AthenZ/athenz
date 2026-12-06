@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -53,7 +54,9 @@ public final class AdditionalClaimsValidator {
      */
     public AdditionalClaimsValidator(final ExternalPdpConfig config) {
         reserved = new HashSet<>(RESERVED_CLAIMS);
-        reserved.addAll(config.getClaimsReservedExtra());
+        for (String name : config.getClaimsReservedExtra()) {
+            reserved.add(name.toLowerCase(Locale.ROOT));
+        }
         allowed = config.getClaimsAllowed();
         maxBytes = config.getClaimsMaxBytes();
         strict = config.isClaimsStrict();
@@ -128,11 +131,9 @@ public final class AdditionalClaimsValidator {
     }
 
     boolean isValidName(final String name) {
-        if (name == null || !CLAIM_NAME.matcher(name).matches() || reserved.contains(name)) {
+        // reserved names are matched case-insensitively for consumers that read claims that way
+        if (name == null || !CLAIM_NAME.matcher(name).matches() || reserved.contains(name.toLowerCase(Locale.ROOT))) {
             return false;
-        }
-        if (allowed.isEmpty()) {
-            return true;
         }
         for (String pattern : allowed) {
             if (pattern.endsWith("*") ? name.startsWith(pattern.substring(0, pattern.length() - 1))

@@ -53,8 +53,9 @@ token endpoint and existing token issuance is byte-for-byte unchanged.
   RBAC credentials that don't make sense in a PDP-governed deployment. They are
   **explicitly rejected** while the PDP is enforcing (section 6.4), not routed to the
   PDP.
-- ID token exchange (`ID_TOKEN_EXCHANGE`) and the `/oauth2/auth` ID token endpoint. These
-  don't carry role scopes and continue on the legacy path.
+- PDP evaluation for ID tokens (`ID_TOKEN_EXCHANGE`, `/oauth2/auth`) and external
+  credentials. ID tokens without role groups continue on the legacy path. Role-bearing ID
+  tokens and external credentials are rejected while the PDP is enforcing (section 6.4).
 - Per-domain PDP selection or per-domain modes. The configuration is server-wide (global).
 - ZMS management-API authorization.
 - Decision caching and circuit breaking inside ZTS. These are PDP implementation concerns
@@ -235,6 +236,7 @@ contract, and adapters never need to implement AuthZEN Search.
 | `privateKeyStore` | The ZTS-configured `PrivateKeyStore`. Implementations use `getSecret(appName, keygroupName, keyName)` to obtain PDP credentials other than mTLS, such as API keys, bearer tokens or client secrets. Secrets never appear in properties or logs. |
 | `executor` | Bounded ZTS-owned executor for adapters that fan out calls (section 10.1). |
 | `connectTimeoutMs`, `readTimeoutMs` | Transport timeouts. |
+| `timeoutMs` | Overall time budget for one evaluation call (`timeout_ms`). The manager stops waiting after it, but cancelling the call thread doesn't unblock a socket read, so implementations abort their own I/O by then. `AuthZenHttpClient` aborts any request still running after it. |
 
 `ExternalPdpException` carries a `Code` (`UNAVAILABLE`, `TIMEOUT`, `INVALID_RESPONSE`,
 `UNSUPPORTED`, `INTERNAL`) that ZTS uses for metrics and fail-mode handling.
@@ -381,7 +383,7 @@ rollout target before enforcing it.
 | Step | Configuration | Token impact |
 |---|---|---|
 | 1 | `mode=AUDIT`, `audit_target=FILTER` | None. Also identifies clients still using role certificates or role tokens (section 6.4) so they can migrate to access tokens. |
-| 2 | `mode=FILTER` | Scopes can only shrink. Role certificates and role tokens are rejected. |
+| 2 | `mode=FILTER` | Scopes can only shrink. Role certificates, role tokens, role-bearing ID tokens and external credentials are rejected. |
 | 3 (optional, RBAC-free deployments) | `mode=AUDIT`, `audit_target=AUTHORITATIVE` | None |
 | 4 (optional) | `mode=AUTHORITATIVE` | The PDP owns scopes |
 
@@ -418,18 +420,23 @@ In AUTHORITATIVE mode:
   have no role-level expiry and fall back to domain/server defaults.
 - ZTS still never issues a scope for a domain that does not exist in ZTS.
 
-### 6.4 Role Certificates and Role Tokens
+### 6.4 Role Certificates, Role Tokens and Other Role-Bearing Credentials
 
 Role X.509 certificates and role tokens are Athenz-specific RBAC credentials. They can't
 carry PDP decisions or claims and have no meaning in a PDP-governed deployment. If they
-remained available, they would also be an RBAC-only side door around the PDP. They are
-therefore **explicitly disallowed** whenever the PDP is enforcing.
+remained available, they would also be an RBAC-only side door around the PDP. The same
+applies to ID tokens that carry roles in the `groups` claim, and to external credentials,
+which ZTS obtains by exchanging such an ID token. All of them are therefore **explicitly
+disallowed** whenever the PDP is enforcing.
 
 | Endpoint | `ZTSImpl` method | DISABLED | AUDIT | FILTER / AUTHORITATIVE |
 |---|---|---|---|---|
 | `GET /domain/{domainName}/token` (role token) | `getRoleToken` (`:2307`) | Legacy | Legacy, metered | **Rejected** |
 | `POST /domain/{domainName}/role/{roleName}/token` (legacy role cert, returns `RoleToken`) | `postRoleCertificateRequest` (`:4687`) | Legacy | Legacy, metered | **Rejected** |
 | `POST /rolecert` (role certificate) | `postRoleCertificateRequestExt` (`:5098`) | Legacy | Legacy, metered | **Rejected** |
+| `GET /oauth2/auth` with a roles scope (ID token with role groups) | `getOIDCResponse` | Legacy | Legacy, metered | **Rejected** |
+| `POST /oauth2/token` with `ID_TOKEN_EXCHANGE` (groups always carry the subject roles) | `processIdTokenExchangeRequest` | Legacy | Legacy, metered | **Rejected** |
+| `POST /external/{provider}/domain/{domainName}/creds` | `postExternalCredentialsRequest` | Legacy | Legacy, metered | **Rejected** |
 
 Rejection behavior:
 
@@ -448,8 +455,9 @@ Rejection behavior:
   enforcing. Allowing them would reintroduce the split authority this rule exists to
   prevent.
 
-Each of the three methods gets one guarded line at its start. This is the only change in
-legacy method bodies (section 8.2):
+Each of these methods gets one guarded line: at its start, or in `getOIDCResponse` just
+before the roles scope is resolved, so groups-scope ID tokens are unaffected. These are
+the only changes in legacy method bodies (section 8.2):
 
 ```java
 if (externalPdpProcessor != null) {
@@ -459,14 +467,17 @@ if (externalPdpProcessor != null) {
 
 **Unaffected by this feature** (served by the legacy path in every mode, Athenz RBAC only):
 
-- ID token issuance (`/oauth2/auth`, `ID_TOKEN_EXCHANGE`): no role scopes.
+- ID tokens without role groups (`/oauth2/auth` with `openid` or a groups scope).
+- Token flows left out of `athenz.zts.external_pdp.flows`. Excluding a flow takes it out
+  of PDP enforcement, so operators should only do that deliberately.
 - Read-only role lookups (`getRoleAccess`, `getAccess`, `getRolesRequireRoleCert`).
   These are expected to be revisited when ZTS itself exposes an AuthZEN-compliant PDP API
   for external PEPs (section 15, future work). At that point AuthZEN Resource Search and
   Access Evaluation may answer these lookups.
 - `getAWSTemporaryCredentials`: always based on Athenz RBAC. AWS role assumption is tied to
   Athenz role membership and the AWS trust configuration, and is out of scope for the
-  external PDP.
+  external PDP. A role the PDP removes from an access token can still be used to get AWS
+  credentials, which operators must take into account.
 
 The external PDP exists only in the branched code path of `POST /oauth2/token`.
 
@@ -619,8 +630,11 @@ candidates in AUTHORITATIVE mode. ZTS uses the roles defined in the domain inste
   to enumerate. Domain-wide scope requests return `400 invalid_scope` and the client must
   request explicit roles.
 - `athenz.zts.external_pdp.max_candidate_roles` (default 64) bounds the number of roles
-  per domain sent to the PDP, for explicit and enumerated scopes alike. Larger requests
-  return `400 invalid_scope` instead of issuing a partial token silently.
+  per domain sent to the PDP, for explicit and enumerated scopes alike, in FILTER (the
+  RBAC-granted roles), AUTHORITATIVE and the AUDIT simulation of either. Larger requests
+  return `400 invalid_scope` instead of issuing a partial token silently. Without the
+  bound in FILTER, a caller could make the evaluation slow on purpose to reach the
+  fail-open path.
 
 This keeps the contract to Access Evaluation(s) only (section 5.2).
 
@@ -641,7 +655,7 @@ This keeps the contract to Access Evaluation(s) only (section 5.2).
 |---|---|
 | `ZTSImpl.java` | (1) a field `ExternalPdpTokenProcessor externalPdpProcessor` (null by default); (2) `loadExternalPdpProcessor()` as the last step of the constructor, which passes explicit, fully initialized server objects (`DataStore`, `ZTSAuthorizer`, `IssuerResolver`, `ProviderConfigManager`, `Metric`, validator, user domain, SPIFFE manager, signing keys, `TokenIssuanceConfig`) and the legacy flow as a callback; (3) one guarded dispatch in `postAccessTokenRequest`. The request-type switch moved verbatim into `processAccessTokenRequestType`, which is also the AUDIT-mode callback. The processor holds no `ZTSImpl` reference. ZTSImpl has no shutdown hook; the PDP executors use daemon threads. |
 | `ZTSImpl.java` | The token-issuance settings (role/id/JAG token timeouts, authorized proxy users, authorization-details limit and system file, unrequested-roles logging) moved into the immutable `com.yahoo.athenz.zts.token.TokenIssuanceConfig`. It is loaded once by `loadTokenIssuanceConfig()`, which replaces `loadSystemAuthorizationDetails()`, with unchanged property names, defaults and failure behavior. Both paths read this single source of truth. Server-wide state (signing keys, validator, user domain, SPIFFE manager) stays in `ZTSImpl` and is passed as references. |
-| `ZTSImpl.java` | One guarded `checkRoleCredentialRequest` line at the start of `getRoleToken`, `postRoleCertificateRequest` and `postRoleCertificateRequestExt` (section 6.4). This is the only change inside legacy method bodies. It is a no-op when the processor is null (DISABLED). |
+| `ZTSImpl.java` | One guarded `checkRoleCredentialRequest` line in `getRoleToken`, `postRoleCertificateRequest`, `postRoleCertificateRequestExt`, `getOIDCResponse` (roles scope only), `processIdTokenExchangeRequest` and `postExternalCredentialsRequest` (section 6.4). These are the only changes inside legacy method bodies. It is a no-op when the processor is null (DISABLED). |
 | `servers/zts/conf/zts.properties` | Commented-out property block. |
 | `ZTSImpl.java` | The token-issuance helpers shared by the legacy and PDP-path flows were moved, logic only, into `com.yahoo.athenz.zts.token.TokenIssuancePolicy`. That class is stateless: server configuration and a `TokenIssuanceErrors` factory are passed in. Each `ZTSImpl` helper keeps its signature as a one-line wrapper that passes its current field values and its own `requestError`/`forbiddenError`. The moved helpers are the expiry calculations, signing key selection, proxy and authorized-service checks, role-certificate check, authorization-details validation, SPIFFE checks, token-exchange role resolution, audience validation, scope generation, token confirmation, JAG access-log data and `validate`. Legacy flow bodies, logging, metrics and existing tests are unchanged, and the state stays in `ZTSImpl`. |
 | `libs/java/server_common` | New `pdp`, `pdp.authzen` and `pdp.impl` packages. These are additive, with no changes to existing classes. |
@@ -736,11 +750,13 @@ against its PDP-path counterpart. This is accepted in exchange for zero edits to
 method bodies. The duplication is roughly the orchestration code of five flows, since
 helpers are shared. Mitigations:
 
-1. **Parity test harness**: every PDP-path flow has a parameterized test that runs the
-   same request through the legacy method and through the processor in FILTER mode with a
-   permit-all PDP. It asserts identical responses and identical decoded token claims,
-   except `jti`, `iat`, `auth_time` and `exp` within skew. A change to a legacy flow that
-   is not mirrored breaks this test.
+1. **Parity test harness**: `assertParity` / `assertPostParity` in
+   `ExternalPdpTokenProcessorTest` run the same request through the legacy method and
+   through the processor in FILTER mode with a permit-all PDP. They assert identical
+   responses and decoded token claims (except `jti`, `iat`, `auth_time` and `exp`), or
+   the same error code and message. Every validation and rejection case of each flow
+   goes through them, along with the happy-path parity tests, so a change to a legacy
+   flow that is not mirrored breaks a test.
 2. **Invariant tests**: one negative test per row in table 6.3 for each PDP-path flow.
 3. **Review checklist**: a short comment at the top of `ExternalPdpTokenProcessor` lists
    the legacy method each PDP-path flow mirrors. `CODEOWNERS` should route changes to
@@ -763,9 +779,12 @@ Guardrails, in order:
 1. **Reserved names are always rejected.** This covers names `OAuth2Token.isStandardClaim`
    rejects, plus a ZTS denylist: `iss sub aud exp nbf iat jti scope scp client_id uid ver
    auth_time cnf act may_act proxy authorization_details principal_issuer spiffe
-   azp nonce groups`. The list is extendable by property, not reducible.
-2. **Optional allowlist** (`athenz.zts.external_pdp.claims_allowed`, comma-separated
-   names or `prefix*` patterns). Recommended for production, for example `pdp_*`.
+   azp nonce groups`. The list is extendable by property, not reducible. Names are
+   compared ignoring case.
+2. **Required allowlist** (`athenz.zts.external_pdp.claims_allowed`, comma-separated
+   names or `prefix*` patterns, for example `pdp_*`). ZTS fails to start with
+   `claims_enabled=true` and an empty list, so a forgotten list never means "accept
+   anything". `*` explicitly allows any non-reserved name.
 3. **Name syntax:** `[A-Za-z][A-Za-z0-9_.:-]{0,63}`.
 4. **Values:** JSON string, number, boolean, array, or object. Nesting depth is at most 3.
 5. **Size:** the serialized claims object is at most `claims_max_bytes` (default 2048).
@@ -796,7 +815,7 @@ ZTS never lets the PDP change a claim ZTS computes itself. Claims are additive o
 | Mode | PDP error, timeout, or invalid response |
 |---|---|
 | AUDIT | Logged and counted. No effect on the token. |
-| FILTER | `athenz.zts.external_pdp.fail_open` (default `false`). `true` issues the RBAC result with no PDP claims and a reduced expiry (`fail_open_max_expires_in`, default 300s). `false` returns `503`. |
+| FILTER | `athenz.zts.external_pdp.fail_open` (default `false`). `true` issues the RBAC result with no PDP claims and a reduced expiry (`fail_open_max_expires_in`, default 300s), but only for `TIMEOUT` and `UNAVAILABLE` (including the ZTS concurrency limit). `INVALID_RESPONSE`, `UNSUPPORTED` and `INTERNAL` always return `503`: the request carries caller-controlled values, so a caller who could make its own evaluation fail this way would otherwise get the unfiltered RBAC result. `false` returns `503`. |
 | AUTHORITATIVE | Always `503`. There is no RBAC fallback. |
 
 A PDP *deny* is not an error: it always returns `403`, matching the existing
@@ -843,9 +862,10 @@ and add no PDP-specific behavior.
    The built-in PDP uses mTLS with the ZTS identity and hostname verification. It
    connects without a client certificate only to a loopback endpoint (section 5.6). Because the configuration is global, only ZTS
    operators can change the endpoint, and domain admins cannot redirect data.
-4. **Other issuance paths.** Role certificates and role tokens are rejected in FILTER and
-   AUTHORITATIVE modes (section 6.4), so there is no RBAC-only route to role
-   credentials. AWS temporary credentials and the read-only role lookups (`getRoleAccess`,
+4. **Other issuance paths.** Role certificates, role tokens, role-bearing ID tokens and
+   external credentials are rejected in FILTER and AUTHORITATIVE modes (section 6.4), so
+   the only RBAC-only routes to role-derived credentials are AWS temporary credentials
+   and flows an operator leaves out of `flows`. AWS temporary credentials and the read-only role lookups (`getRoleAccess`,
    `getAccess`) intentionally remain Athenz RBAC only. In AUTHORITATIVE deployments the
    lookups report Athenz role membership, which may differ from what the PDP grants in
    access tokens. Operators should document this for their users. These lookups will be
@@ -911,15 +931,17 @@ All properties are commented out in `zts.properties`. Nothing changes until `mod
 #athenz.zts.external_pdp.max_concurrency=64
 #athenz.zts.external_pdp.audit_queue_size=1000
 
-# FILTER only: on PDP failure issue RBAC result (true) or return 503 (false)
+# FILTER only: on PDP timeout/unavailability issue RBAC result (true) or return 503 (false)
 #athenz.zts.external_pdp.fail_open=false
 #athenz.zts.external_pdp.fail_open_max_expires_in=300
 
 # AUTHORITATIVE only
 #athenz.zts.external_pdp.require_defined_roles=true
+
+# FILTER and AUTHORITATIVE: maximum candidate roles per domain
 #athenz.zts.external_pdp.max_candidate_roles=64
 
-# Additional claims
+# Additional claims (claims_allowed is required when claims are enabled)
 #athenz.zts.external_pdp.claims_enabled=false
 #athenz.zts.external_pdp.claims_allowed=
 #athenz.zts.external_pdp.claims_reserved_extra=
@@ -970,7 +992,7 @@ All new tests are in new classes. Existing test classes are not modified. All ne
 |---|---|---|
 | 1 | PDP authentication beyond mTLS | Supported through the `PrivateKeyStore`. `ExternalPdpContext` exposes it to all implementations. `AuthZenHttpPdp` supports an optional secret-backed header (section 5.6). |
 | 2 | Role tags in PDP requests | Not sent. Role resources carry only `domain`, `role`, `defined` and `rbac_granted`. |
-| 3 | Other RBAC-based endpoints | The external PDP applies only to the branched `POST /oauth2/token` path. `getAWSTemporaryCredentials` is always Athenz RBAC. `getRoleAccess`, `getAccess` and `getRolesRequireRoleCert` stay on RBAC. Role certificates and role tokens are rejected while the PDP is enforcing (section 6.4). |
+| 3 | Other RBAC-based endpoints | The external PDP applies only to the branched `POST /oauth2/token` path. `getAWSTemporaryCredentials` is always Athenz RBAC. `getRoleAccess`, `getAccess` and `getRolesRequireRoleCert` stay on RBAC. Role certificates, role tokens, role-bearing ID tokens and external credentials are rejected while the PDP is enforcing (section 6.4). |
 | 4 | Circuit breaker | Not part of ZTS. Implementations may provide one and signal it through `ExternalPdpException(UNAVAILABLE)`. ZTS implements only the deadline and bulkhead (section 10.3). |
 | 5 | Decision caching | Delegated to implementations (section 10.3). |
 | 6 | Per-domain enablement | Server-wide only in v1. The `handles()` seam allows per-domain selection later without touching the legacy path. |

@@ -2400,6 +2400,9 @@ public class ZTSImpl implements ZTSHandler {
 
         } else if (tokenScope.isRolesScope()) {
 
+            if (externalPdpProcessor != null) {
+                externalPdpProcessor.checkRoleCredentialRequest(ctx, caller, principalDomain);
+            }
             idTokenGroups = processIdTokenRoles(principalName, tokenScope, domainName, fullArn,
                     allScopePresent, principalDomain, caller);
         }
@@ -3199,6 +3202,12 @@ public class ZTSImpl implements ZTSHandler {
 
     AccessTokenResponse processIdTokenExchangeRequest(ResourceContext ctx, Principal principal,
             AccessTokenRequest accessTokenRequest, final String principalDomain, final String caller) {
+
+        // the exchanged id token carries the subject roles in its groups claim
+
+        if (externalPdpProcessor != null) {
+            externalPdpProcessor.checkRoleCredentialRequest(ctx, caller, principalDomain);
+        }
 
         // authorized service principal is not allowed to request id tokens
 
@@ -6596,6 +6605,9 @@ public class ZTSImpl implements ZTSHandler {
 
         final String caller = ctx.getApiName();
         final String principalDomain = logPrincipalAndGetDomain(ctx);
+        if (externalPdpProcessor != null) {
+            externalPdpProcessor.checkRoleCredentialRequest(ctx, caller, principalDomain);
+        }
         validate(extCredsRequest, TYPE_EXTERNAL_CREDENTIALS_REQUEST, principalDomain, caller);
         validate(domainName, TYPE_DOMAIN_NAME, principalDomain, caller);
         validate(provider, TYPE_SIMPLE_NAME, principalDomain, caller);
