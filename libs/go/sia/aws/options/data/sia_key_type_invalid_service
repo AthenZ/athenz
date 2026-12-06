@@ -1,0 +1,30 @@
+{
+    "version": "1.0.0",
+    "service": "api",
+    "key_type": "rsa",
+    "x509_cert_signer_key_id": "host_x509_ml_dsa",
+    "generate_role_key": true,
+    "services": {
+        "api": {},
+        "backend": {
+            "key_type": "dsa",
+            "x509_cert_signer_key_id": "host_x509_ec"
+        }
+    },
+    "accounts": [
+        {
+            "domain": "athenz",
+            "user": "nobody",
+            "account": "123456789012",
+            "roles": {
+                "sports:role.readers": {
+                    "service": "api",
+                    "x509_cert_signer_key_id": "role_x509_ml_dsa"
+                },
+                "sports:role.writers": {
+                    "service": "backend"
+                }
+            }
+        }
+    ]
+}

@@ -18,6 +18,7 @@ package options
 
 import (
 	"fmt"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/provider/azure/sia-vm/data/attestation"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -279,4 +280,57 @@ func idCommandId(arg string) int {
 		log.Fatalf("Unexpected UID/GID format in user record: %s\n", string(out))
 	}
 	return id
+}
+
+func TestOptionsWithKeyTypeConfig(t *testing.T) {
+	config := `{
+		"version": "1.0.0",
+		"service": "api",
+		"key_type": "ml-dsa",
+		"x509_cert_signer_key_id": "host_x509_ml_dsa",
+		"services": {
+			"api": {},
+			"ui": {
+				"key_type": "ec",
+				"x509_cert_signer_key_id": "host_x509_ec"
+			}
+		},
+		"accounts": [
+			{
+				"domain": "athenz",
+				"account": "123456789012"
+			}
+		]
+	}`
+	identityDocument := attestation.IdentityDocument{
+		Location:       "west2",
+		SubscriptionId: "123456789012",
+		VmId:           "123456789012-vmid",
+		Tags:           "athenz:athenz.api",
+	}
+	ztsAzureDomains := []string{"zts-azure-domain"}
+	opts, e := NewOptions([]byte(config), &identityDocument, "/tmp", "1.0.0", "", "", ztsAzureDomains, "US", "azure.provider")
+	require.Nilf(t, e, "error should be empty, error: %v", e)
+	require.Equal(t, 2, len(opts.Services))
+	assert.Equal(t, "host_x509_ml_dsa", opts.X509SignerKey)
+	assert.Equal(t, "api", opts.Services[0].Name)
+	assert.Equal(t, key.MLDSA65, opts.Services[0].KeyType)
+	assert.Equal(t, "host_x509_ml_dsa", opts.Services[0].X509SignerKey)
+	assert.Equal(t, "ui", opts.Services[1].Name)
+	assert.Equal(t, key.EC, opts.Services[1].KeyType)
+	assert.Equal(t, "host_x509_ec", opts.Services[1].X509SignerKey)
+
+	// default key type without a config file
+	opts, e = NewOptions([]byte{}, &identityDocument, "/tmp", "1.0.0", "", "", ztsAzureDomains, "US", "azure.provider")
+	require.Nilf(t, e, "error should be empty, error: %v", e)
+	assert.Equal(t, key.RSA, opts.Services[0].KeyType)
+
+	// invalid global and service key types
+	for _, invalid := range []string{
+		strings.Replace(config, `"key_type": "ml-dsa"`, `"key_type": "dsa"`, 1),
+		strings.Replace(config, `"key_type": "ec"`, `"key_type": "dsa"`, 1),
+	} {
+		_, e = NewOptions([]byte(invalid), &identityDocument, "/tmp", "1.0.0", "", "", ztsAzureDomains, "US", "azure.provider")
+		assert.NotNil(t, e)
+	}
 }

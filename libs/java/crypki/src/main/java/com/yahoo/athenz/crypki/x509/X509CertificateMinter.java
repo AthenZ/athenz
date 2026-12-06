@@ -70,7 +70,8 @@ public class X509CertificateMinter {
     }
 
     public String sign(SigningKey signingKey, X509SignRequest request) {
-        return sign(contentSigner(signingKey.getPrivateKey()), signingKey.getCaCertificate(), request);
+        return sign(contentSigner(signingKey.getPrivateKey(), signingKey.getProvider(),
+                signingKey.getCaCertificate()), signingKey.getCaCertificate(), request);
     }
 
     public String sign(ContentSigner contentSigner, X509Certificate caCertificate, X509SignRequest request) {
@@ -114,7 +115,7 @@ public class X509CertificateMinter {
                     publicKey)
                     .addExtension(Extension.basicConstraints, false, new BasicConstraints(false))
                     .addExtension(Extension.keyUsage, true,
-                            new X509KeyUsage(X509KeyUsage.digitalSignature | X509KeyUsage.keyEncipherment))
+                            keyUsage(publicKey))
                     .addExtension(Extension.extendedKeyUsage, false, toExtendedKeyUsage(request.getExtKeyUsage()))
                     .addExtension(Extension.authorityKeyIdentifier, false,
                             new JcaX509ExtensionUtils().createAuthorityKeyIdentifier(caCertificate));
@@ -140,23 +141,59 @@ public class X509CertificateMinter {
         }
     }
 
+    /**
+     * RFC 9881: ML-DSA end-entity certificates must not assert keyEncipherment.
+     */
+    static X509KeyUsage keyUsage(PublicKey publicKey) {
+        if (publicKey != null && Crypto.isMlDsa(publicKey.getAlgorithm())) {
+            return new X509KeyUsage(X509KeyUsage.digitalSignature);
+        }
+        return new X509KeyUsage(X509KeyUsage.digitalSignature | X509KeyUsage.keyEncipherment);
+    }
+
+    static String signatureAlgorithm(PrivateKey privateKey, X509Certificate caCertificate) {
+        final String keyAlgorithm = privateKey.getAlgorithm();
+        if (Crypto.isMlDsa(keyAlgorithm)) {
+            // the key algorithm normally carries the parameter set, e.g. ML-DSA-65.
+            // HSM providers may only report the generic ML-DSA so in that case
+            // use the parameter set of the CA certificate public key
+            if (keyAlgorithm.equalsIgnoreCase(Crypto.ML_DSA) && caCertificate != null
+                    && Crypto.isMlDsa(caCertificate.getPublicKey().getAlgorithm())) {
+                return caCertificate.getPublicKey().getAlgorithm().toUpperCase();
+            }
+            return keyAlgorithm.toUpperCase();
+        }
+        return "EC".equalsIgnoreCase(keyAlgorithm) ? "SHA256withECDSA" : "SHA256withRSA";
+    }
+
     static ContentSigner contentSigner(PrivateKey privateKey) {
-        String algorithm = "EC".equalsIgnoreCase(privateKey.getAlgorithm())
-                ? "SHA256withECDSA" : "SHA256withRSA";
+        return contentSigner(privateKey, null, null);
+    }
+
+    static ContentSigner contentSigner(PrivateKey privateKey, Provider keyProvider,
+            X509Certificate caCertificate) {
+        String algorithm = signatureAlgorithm(privateKey, caCertificate);
+        Exception first;
         try {
-            return new JcaContentSignerBuilder(algorithm).build(privateKey);
-        } catch (Exception first) {
-            for (Provider provider : Security.getProviders()) {
-                if (provider.getName().startsWith("SunPKCS11")) {
-                    try {
-                        return new JcaContentSignerBuilder(algorithm).setProvider(provider).build(privateKey);
-                    } catch (Exception ignored) {
-                        // try the next PKCS#11 provider
-                    }
+            JcaContentSignerBuilder builder = new JcaContentSignerBuilder(algorithm);
+            if (keyProvider != null) {
+                builder.setProvider(keyProvider);
+            }
+            return builder.build(privateKey);
+        } catch (Exception ex) {
+            first = ex;
+        }
+        for (Provider provider : Security.getProviders()) {
+            if (provider.getName().startsWith("SunPKCS11")
+                    || (keyProvider != null && provider == keyProvider)) {
+                try {
+                    return new JcaContentSignerBuilder(algorithm).setProvider(provider).build(privateKey);
+                } catch (Exception ignored) {
+                    // try the next provider
                 }
             }
-            throw new CrypkiException("Unable to create content signer", first);
         }
+        throw new CrypkiException("Unable to create content signer", first);
     }
 
     static ExtendedKeyUsage toExtendedKeyUsage(List<Integer> extKeyUsage) {

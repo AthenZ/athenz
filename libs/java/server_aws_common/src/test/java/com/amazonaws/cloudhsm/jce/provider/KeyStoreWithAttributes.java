@@ -15,7 +15,9 @@
  */
 package com.amazonaws.cloudhsm.jce.provider;
 
+import com.amazonaws.cloudhsm.jce.provider.attributes.KeyAttribute;
 import com.amazonaws.cloudhsm.jce.provider.attributes.KeyAttributesMap;
+import com.amazonaws.cloudhsm.jce.provider.attributes.ObjectClassType;
 
 import java.security.KeyStore;
 import java.security.PrivateKey;
@@ -51,23 +53,27 @@ public class KeyStoreWithAttributes extends KeyStore {
     }
 
     public Object getKey(java.security.spec.KeySpec spec) {
-        return lookupKey();
+        return lookupKey(spec);
     }
 
     public Object getKey(KeyAttributesMap spec) {
-        return lookupKey();
+        return lookupKey(spec);
     }
 
     public Object getKey(KeyAttributesMap spec, char[] pin) {
-        return lookupKey();
+        return lookupKey(spec);
     }
 
-    private Object lookupKey() {
+    private Object lookupKey(Object spec) {
         if (returnNullKey) {
             return null;
         }
         if (returnNonPrivateKey) {
             return "not-a-private-key";
+        }
+        if (spec instanceof KeyAttributesMap && ObjectClassType.PUBLIC_KEY
+                == ((KeyAttributesMap) spec).get(KeyAttribute.OBJECT_CLASS)) {
+            return StubKeyStoreSpi.publicKey;
         }
         return StubKeyStoreSpi.key instanceof PrivateKey ? StubKeyStoreSpi.key : null;
     }

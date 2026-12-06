@@ -17,8 +17,11 @@
  */
 package com.yahoo.athenz.container;
 
+import org.bouncycastle.jsse.BCSSLEngine;
+import org.bouncycastle.jsse.BCSSLParameters;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 
+import javax.net.ssl.SSLEngine;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509ExtendedTrustManager;
 import java.security.KeyStore;
@@ -27,8 +30,37 @@ import java.util.Collection;
 
 /**
  * This class is used to extend the default Jetty TrustManager with {@link AthenzTrustManagerProxy}
+ * and to configure the TLS signature schemes when the BouncyCastle JSSE provider is used.
  */
 public class AthenzSslContextFactory extends SslContextFactory.Server {
+
+    private String[] signatureSchemes = null;
+
+    /**
+     * Set the TLS signature schemes to be used for both the signature_algorithms and
+     * signature_algorithms_cert extensions. They are only applied to BouncyCastle JSSE
+     * engines since the standard SSLParameters api does not support them in java 17.
+     * @param signatureSchemes list of signature scheme names (e.g. mldsa65)
+     */
+    public void setSignatureSchemes(String[] signatureSchemes) {
+        this.signatureSchemes = signatureSchemes;
+    }
+
+    public String[] getSignatureSchemes() {
+        return signatureSchemes;
+    }
+
+    @Override
+    public void customize(SSLEngine sslEngine) {
+        super.customize(sslEngine);
+        if (signatureSchemes != null && sslEngine instanceof BCSSLEngine) {
+            BCSSLEngine bcSslEngine = (BCSSLEngine) sslEngine;
+            BCSSLParameters parameters = bcSslEngine.getParameters();
+            parameters.setSignatureSchemes(signatureSchemes);
+            parameters.setSignatureSchemesCert(signatureSchemes);
+            bcSslEngine.setParameters(parameters);
+        }
+    }
 
     public TrustManager[] getTrustManagers(KeyStore trustStore, Collection<? extends CRL> crls) throws Exception {
         TrustManager[] trustManagers = super.getTrustManagers(trustStore, crls);

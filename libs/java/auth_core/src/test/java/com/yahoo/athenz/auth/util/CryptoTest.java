@@ -2408,4 +2408,30 @@ public class CryptoTest {
             throw new CryptoException("Failed to convert ECDSA private key to EC private key");
         }
     }
+
+    @Test
+    public void testMlDsaSupport() throws Exception {
+        assertTrue(Crypto.isMlDsa("ML-DSA-65"));
+        assertTrue(Crypto.isMlDsa("ML-DSA"));
+        assertFalse(Crypto.isMlDsa("RSA"));
+        assertFalse(Crypto.isMlDsa(null));
+        assertEquals(Crypto.getSignatureAlgorithm("ML-DSA-65", "SHA256"), "ML-DSA-65");
+
+        java.security.KeyPair kp = java.security.KeyPairGenerator.getInstance("ML-DSA-65", "BC").generateKeyPair();
+        assertEquals(Crypto.extractPublicKey(kp.getPrivate()), kp.getPublic());
+
+        String csr = Crypto.generateX509CSR(kp.getPrivate(), kp.getPublic(), "CN=ml-dsa,O=Athenz,C=US", null);
+        assertNotNull(Crypto.getPKCS10CertRequest(csr));
+
+        java.security.PrivateKey foreign = new java.security.PrivateKey() {
+            public String getAlgorithm() { return "ML-DSA-65"; }
+            public String getFormat() { return null; }
+            public byte[] getEncoded() { return null; }
+        };
+        try {
+            Crypto.extractPublicKey(foreign);
+            fail();
+        } catch (CryptoException ignored) {
+        }
+    }
 }

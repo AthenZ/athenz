@@ -17,8 +17,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
 	"flag"
 	"fmt"
 	"log"
@@ -27,6 +25,7 @@ import (
 	"time"
 
 	"github.com/AthenZ/athenz/clients/go/zts"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/libs/go/sia/util"
 	"github.com/AthenZ/athenz/provider/github/sia-actions"
 )
@@ -42,7 +41,10 @@ func main() {
 	var showVersion, getOIDCToken bool
 	var expiryTime, oidcRequestTimeout, oidcRequestRetries, oidcRequestRetryDelay int
 	flag.IntVar(&expiryTime, "expiry-time", 360, "expiry time in minutes (optional)")
+	var keyTypeName, x509SignerKey string
 	flag.StringVar(&keyFile, "key-file", "", "output private key file")
+	flag.StringVar(&keyTypeName, "key-type", "rsa", "private key type: rsa, ec, ml-dsa, ml-dsa-44, ml-dsa-65 or ml-dsa-87 (optional)")
+	flag.StringVar(&x509SignerKey, "x509-cert-signer-key-id", "", "ZTS signer key id to request for the x.509 certificate (optional)")
 	flag.StringVar(&certFile, "cert-file", "", "output certificate file")
 	flag.StringVar(&signerCertFile, "signer-cert-file", "", "output signer certificate file (optional)")
 	flag.StringVar(&domain, "domain", "", "domain of service")
@@ -115,9 +117,13 @@ func main() {
 		log.Printf("Job Workflow Ref Resource: %s\n", domain+":"+repository+":"+ref+":"+jobWorkflowRef)
 	}
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	keyType, err := key.ParseType(keyTypeName)
 	if err != nil {
-		log.Fatalf("unable to generate rsa private key: %v\n", err)
+		log.Fatalf("invalid key type: %v\n", err)
+	}
+	privateKey, err := util.GeneratePrivateKey(keyType)
+	if err != nil {
+		log.Fatalf("unable to generate %s private key: %v\n", keyType, err)
 	}
 
 	// generate a csr for this service
@@ -142,6 +148,9 @@ func main() {
 		AttestationData: oidcToken,
 		Csr:             csrData,
 		ExpiryTime:      &certExpiryTime,
+	}
+	if x509SignerKey != "" {
+		req.X509CertSignerKeyId = zts.SimpleName(x509SignerKey)
 	}
 
 	if getOIDCToken {

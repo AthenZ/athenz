@@ -17,7 +17,7 @@
 package sia
 
 import (
-	"crypto/rsa"
+	"crypto"
 	"fmt"
 	"io"
 	"log"
@@ -245,11 +245,11 @@ func oidcRetryDelay(baseDelay time.Duration, attempt int) time.Duration {
 	return half + time.Duration(rand.Int63n(int64(half)+1))
 }
 
-func GetCSRDetails(privateKey *rsa.PrivateKey, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU string) (string, error) {
+func GetCSRDetails(privateKey crypto.Signer, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU string) (string, error) {
 	return GetCSRDetailsWithSpiffeFormatter(privateKey, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU, nil)
 }
 
-func GetCSRDetailsWithSpiffeFormatter(privateKey *rsa.PrivateKey, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU string, spiffeFormatter spiffe.URIFormatter) (string, error) {
+func GetCSRDetailsWithSpiffeFormatter(privateKey crypto.Signer, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU string, spiffeFormatter spiffe.URIFormatter) (string, error) {
 	if spiffeFormatter == nil {
 		spiffeFormatter = spiffe.GetDefaultFormatter()
 	}

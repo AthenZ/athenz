@@ -98,6 +98,9 @@ func GetRoleCertificate(ztsUrl, svcKeyFile, svcCertFile string, opts *options.Op
 			continue
 		}
 		roleRequest.Csr = csr
+		if opts.X509SignerKey != "" {
+			roleRequest.X509CertSignerKeyId = zts.SimpleName(opts.X509SignerKey)
+		}
 
 		notBefore, notAfter, _ := GetPrevRoleCertDates(certFilePem)
 		roleRequest.PrevCertNotBefore = notBefore
@@ -139,7 +142,7 @@ func RegisterInstance(data []*attestation.Data, ztsUrl string, identityDocument 
 
 func registerSvc(svc options.Service, data *attestation.Data, ztsUrl string, identityDocument *attestation.IdentityDocument, opts *options.Options) error {
 
-	key, err := util.GenerateKeyPair(2048)
+	key, err := util.GeneratePrivateKey(svc.KeyType)
 	if err != nil {
 		return err
 	}
@@ -187,6 +190,9 @@ func registerSvc(svc options.Service, data *attestation.Data, ztsUrl string, ide
 		AttestationData: string(attestData),
 		Csr:             csr,
 		Ssh:             ssh,
+	}
+	if svc.X509SignerKey != "" {
+		info.X509CertSignerKeyId = zts.SimpleName(svc.X509SignerKey)
 	}
 
 	client, err := util.ZtsClient(ztsUrl, opts.ZTSServerName, "", "", opts.ZTSCACertFile)
@@ -286,6 +292,9 @@ func refreshSvc(svc options.Service, data *attestation.Data, ztsUrl string, iden
 		Hostname:        zts.DomainName(hostname),
 		Csr:             csr,
 		Ssh:             ssh,
+	}
+	if svc.X509SignerKey != "" {
+		info.X509CertSignerKeyId = zts.SimpleName(svc.X509SignerKey)
 	}
 
 	client, err := util.ZtsClient(ztsUrl, opts.ZTSServerName, keyFile, certFile, opts.ZTSCACertFile)

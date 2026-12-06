@@ -33,6 +33,7 @@ import (
 	"github.com/AthenZ/athenz/libs/go/sia/aws/stssession"
 	sc "github.com/AthenZ/athenz/libs/go/sia/config"
 	"github.com/AthenZ/athenz/libs/go/sia/ssh/hostkey"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/libs/go/sia/util"
 )
 
@@ -196,6 +197,12 @@ func InitEnvConfig(config *sc.Config) (*sc.Config, *sc.ConfigAccount, error) {
 	}
 	if !config.RotateKey {
 		config.RotateKey = util.ParseEnvBooleanFlag("ATHENZ_SIA_ROTATE_KEY")
+	}
+	if config.KeyType == "" {
+		config.KeyType = os.Getenv("ATHENZ_SIA_KEY_TYPE")
+	}
+	if config.X509SignerKey == "" {
+		config.X509SignerKey = os.Getenv("ATHENZ_SIA_X509_CERT_SIGNER_KEY_ID")
 	}
 	if config.User == "" {
 		config.User = os.Getenv("ATHENZ_SIA_USER")
@@ -404,6 +411,8 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 	sdsUdsUid := 0
 	generateRoleKey := false
 	rotateKey := false
+	keyType := key.Default
+	x509SignerKey := ""
 	expiryTime := 0
 	refreshInterval := 24 * 60
 	ztsRegion := ""
@@ -517,6 +526,11 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 		//update generate role and rotate key options if config is provided
 		generateRoleKey = config.GenerateRoleKey
 		rotateKey = config.RotateKey
+		var err error
+		if keyType, err = key.ParseType(config.KeyType); err != nil {
+			return nil, err
+		}
+		x509SignerKey = config.X509SignerKey
 		if len(account.Roles) != 0 && generateRoleKey == false && rotateKey == true {
 			log.Println("Cannot set rotate_key to true, with generate_role_key as false, when there are one or more roles defined in config")
 			generateRoleKey = false
@@ -536,6 +550,8 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 		s.Uid, s.Gid, s.FileMode = util.SvcAttrs(account.User, account.Group)
 		s.SDSUdsUid = sdsUdsUid
 		s.ExpiryTime = expiryTime
+		s.KeyType = keyType
+		s.X509SignerKey = x509SignerKey
 		services = append(services, s)
 	} else {
 		// sia_config and services are found
@@ -555,6 +571,17 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 				svcExpiryTime = s.ExpiryTime
 			}
 			svcSDSUdsUid := sdsUdsUid
+			svcKeyType := keyType
+			if s.KeyType != "" {
+				var err error
+				if svcKeyType, err = key.ParseType(s.KeyType); err != nil {
+					return nil, fmt.Errorf("service %s: %v", name, err)
+				}
+			}
+			svcX509SignerKey := x509SignerKey
+			if s.X509SignerKey != "" {
+				svcX509SignerKey = s.X509SignerKey
+			}
 			if s.SDSUdsUid != 0 {
 				svcSDSUdsUid = s.SDSUdsUid
 			}
@@ -577,6 +604,8 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 				first.SDSNodeCluster = s.SDSNodeCluster
 				first.SDSUdsUid = svcSDSUdsUid
 				first.Threshold = nonZeroValue(s.Threshold, account.Threshold)
+				first.KeyType = svcKeyType
+				first.X509SignerKey = svcX509SignerKey
 			} else {
 				ts := sc.Service{
 					Name:         name,
@@ -591,6 +620,8 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 				ts.SDSNodeId = s.SDSNodeId
 				ts.SDSNodeCluster = s.SDSNodeCluster
 				ts.SDSUdsUid = svcSDSUdsUid
+				ts.KeyType = svcKeyType
+				ts.X509SignerKey = svcX509SignerKey
 				tail = append(tail, ts)
 			}
 		}
@@ -625,6 +656,11 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 		}
 		role.Uid = roleService.Uid
 		role.Gid = roleService.Gid
+		role.KeyType = roleService.KeyType
+		role.X509SignerKey = roleService.X509SignerKey
+		if r.X509SignerKey != "" {
+			role.X509SignerKey = r.X509SignerKey
+		}
 		// override the uid/gid values if specified at role level
 		if r.User != "" || r.Group != "" {
 			rUid, rGid, fileMode := util.SvcAttrs(r.User, r.Group)
@@ -693,6 +729,8 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 		AthenzCACertFile:       fmt.Sprintf("%s/ca.cert.pem", certDir),
 		GenerateRoleKey:        generateRoleKey,
 		RotateKey:              rotateKey,
+		KeyType:                keyType,
+		X509SignerKey:          x509SignerKey,
 		BackupDir:              backupDir,
 		MainDir:                mainDir,
 		SDSUdsPath:             sdsUdsPath,

@@ -31,6 +31,7 @@ import java.security.AuthProvider;
 import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.Provider;
+import java.security.PublicKey;
 import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.util.LinkedHashMap;
@@ -221,7 +222,7 @@ public class AwsCloudHsmClient implements HsmClient {
         if (privateKey == null) {
             throw new CrypkiException("CloudHSM JCE key not found for label " + label);
         }
-        return new SigningKey(label, privateKey, caCertificate);
+        return new SigningKey(label, privateKey, caCertificate, provider);
     }
 
     /**
@@ -347,6 +348,24 @@ public class AwsCloudHsmClient implements HsmClient {
      */
     static PrivateKey loadCloudHsmJcePrivateKeyByAttributes(Provider provider, String label,
             char[] pin) {
+        Object key = loadCloudHsmJceKeyByAttributes(label, pin, "PRIVATE_KEY", "private");
+        return key instanceof PrivateKey ? (PrivateKey) key : null;
+    }
+
+    /**
+     * Loads the public key that shares the private key's label (the CloudHSM
+     * default for generated key pairs). Used to build the CA certificate.
+     */
+    static PublicKey loadCloudHsmJcePublicKey(String label, char[] pin) {
+        Object key = loadCloudHsmJceKeyByAttributes(label, pin, "PUBLIC_KEY", "public");
+        if (!(key instanceof PublicKey)) {
+            throw new CrypkiException("CloudHSM JCE public key not found for label " + label);
+        }
+        return (PublicKey) key;
+    }
+
+    static Object loadCloudHsmJceKeyByAttributes(String label, char[] pin, String objectClass,
+            String kind) {
         try {
             Class<?> ksClass = Class.forName(
                     "com.amazonaws.cloudhsm.jce.provider.KeyStoreWithAttributes");
@@ -358,16 +377,15 @@ public class AwsCloudHsmClient implements HsmClient {
                     "com.amazonaws.cloudhsm.jce.provider.attributes.KeyAttribute");
             Class<?> classType = Class.forName(
                     "com.amazonaws.cloudhsm.jce.provider.attributes.ObjectClassType");
-            Object spec = cloudHsmKeyAttributes(builderClass, attrClass, classType, label);
+            Object spec = cloudHsmKeyAttributes(builderClass, attrClass, classType, label, objectClass);
             Object keyStore = ksClass.getMethod("getInstance", String.class).invoke(null, "CloudHSM");
             ksClass.getMethod("load", java.io.InputStream.class, char[].class)
                     .invoke(keyStore, null, pin);
-            Object key = invokeCloudHsmGetKey(ksClass, keyStore, spec, mapClass);
-            return key instanceof PrivateKey ? (PrivateKey) key : null;
+            return invokeCloudHsmGetKey(ksClass, keyStore, spec, mapClass);
         } catch (ClassNotFoundException ex) {
             return null;
         } catch (Exception ex) {
-            throw new CrypkiException("Unable to load CloudHSM JCE private key " + label
+            throw new CrypkiException("Unable to load CloudHSM JCE " + kind + " key " + label
                     + ": " + ex.getMessage(), ex);
         }
     }
@@ -388,14 +406,14 @@ public class AwsCloudHsmClient implements HsmClient {
     }
 
     static Object cloudHsmKeyAttributes(Class<?> builderClass, Class<?> attrClass,
-            Class<?> classType, String label) throws Exception {
+            Class<?> classType, String label, String objectClass) throws Exception {
         Object builder = builderClass.getDeclaredConstructor().newInstance();
         Object labelAttr = Enum.valueOf(attrClass.asSubclass(Enum.class), "LABEL");
         Object classAttr = Enum.valueOf(attrClass.asSubclass(Enum.class), "OBJECT_CLASS");
-        Object privateClass = Enum.valueOf(classType.asSubclass(Enum.class), "PRIVATE_KEY");
+        Object classValue = Enum.valueOf(classType.asSubclass(Enum.class), objectClass);
         builderClass.getMethod("put", attrClass, Object.class).invoke(builder, labelAttr, label);
         builderClass.getMethod("put", attrClass, Object.class)
-                .invoke(builder, classAttr, privateClass);
+                .invoke(builder, classAttr, classValue);
         return builderClass.getMethod("build").invoke(builder);
     }
 
@@ -409,7 +427,11 @@ public class AwsCloudHsmClient implements HsmClient {
             throw new CrypkiException("CloudHSM PKCS#11 key not found for label " + label
                     + " (install cloudhsm-jce or store a certificate object with the key)");
         }
-        return new SigningKey(label, privateKey, caCertificate);
+        if (Crypto.isMlDsa(privateKey.getAlgorithm())) {
+            throw new CrypkiException("ML-DSA key " + label + " requires the CloudHSM JCE provider"
+                    + " (cloudhsm-jce); SunPKCS11 does not support ML-DSA");
+        }
+        return new SigningKey(label, privateKey, caCertificate, provider);
     }
 
     static Provider pkcs11Provider(String modulePath, String slot) {

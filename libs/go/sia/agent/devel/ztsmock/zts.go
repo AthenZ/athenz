@@ -30,6 +30,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/AthenZ/athenz/clients/go/zts"
@@ -61,6 +62,25 @@ func SetupCA() (string, string) {
 	return privatePem(key), certPem
 }
 
+var (
+	signerKeyIdMutex     sync.Mutex
+	lastX509SignerKeyIds = map[string]string{}
+)
+
+func recordX509SignerKeyId(request string, keyId zts.SimpleName) {
+	signerKeyIdMutex.Lock()
+	defer signerKeyIdMutex.Unlock()
+	lastX509SignerKeyIds[request] = string(keyId)
+}
+
+// LastX509CertSignerKeyId returns the x509 cert signer key id included in the
+// last request of the given type: "register", "refresh" or "rolecert"
+func LastX509CertSignerKeyId(request string) string {
+	signerKeyIdMutex.Lock()
+	defer signerKeyIdMutex.Unlock()
+	return lastX509SignerKeyIds[request]
+}
+
 func StartZtsServer(endPoint string) {
 	router := mux.NewRouter()
 
@@ -77,6 +97,7 @@ func StartZtsServer(endPoint string) {
 		if err != nil {
 			log.Fatalln("Could not parse the body into zts.InstanceRegisterInformation")
 		}
+		recordX509SignerKeyId("register", data.X509CertSignerKeyId)
 
 		caKey, err := privateKeyFromPem(caKeyStr)
 		if err != nil {
@@ -121,6 +142,7 @@ func StartZtsServer(endPoint string) {
 		if err != nil {
 			log.Fatalln("Could not parse the body into zts.InstanceRefreshInformation")
 		}
+		recordX509SignerKeyId("refresh", data.X509CertSignerKeyId)
 
 		caKey, err := privateKeyFromPem(caKeyStr)
 		if err != nil {
@@ -163,6 +185,7 @@ func StartZtsServer(endPoint string) {
 		if err != nil {
 			log.Fatalln("Could not parse the body into zts.RoleCertificateRequest")
 		}
+		recordX509SignerKeyId("rolecert", data.X509CertSignerKeyId)
 
 		caKey, err := privateKeyFromPem(caKeyStr)
 		if err != nil {

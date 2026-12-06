@@ -17,7 +17,7 @@
 package util
 
 import (
-	"crypto/rsa"
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -42,7 +42,7 @@ const (
 
 // SiaCertData response of GetAthenzIdentity()
 type SiaCertData struct {
-	PrivateKey               *rsa.PrivateKey
+	PrivateKey               crypto.Signer
 	PrivateKeyPem            string
 	X509Certificate          *x509.Certificate
 	X509CertificatePem       string
@@ -111,11 +111,11 @@ func GenerateCustomSecretJsonData(siaCertData *SiaCertData, jsonFieldMapper map[
 	return json.MarshalIndent(siaYield, "", "  ")
 }
 
-func RegisterIdentity(athenzDomain, athenzService, athenzProvider, ztsUrl, instanceId, attestationData, spiffeTrustDomain string, sanDNSDomains []string, csrSubjectFields CsrSubjectFields, instanceIdSanDNS bool, privateKey *rsa.PrivateKey) (*SiaCertData, error) {
+func RegisterIdentity(athenzDomain, athenzService, athenzProvider, ztsUrl, instanceId, attestationData, spiffeTrustDomain string, sanDNSDomains []string, csrSubjectFields CsrSubjectFields, instanceIdSanDNS bool, privateKey crypto.Signer) (*SiaCertData, error) {
 	return RegisterIdentityWithSpiffeFormatter(athenzDomain, athenzService, athenzProvider, ztsUrl, instanceId, attestationData, spiffeTrustDomain, sanDNSDomains, csrSubjectFields, instanceIdSanDNS, privateKey, nil)
 }
 
-func RegisterIdentityWithSpiffeFormatter(athenzDomain, athenzService, athenzProvider, ztsUrl, instanceId, attestationData, spiffeTrustDomain string, sanDNSDomains []string, csrSubjectFields CsrSubjectFields, instanceIdSanDNS bool, privateKey *rsa.PrivateKey, spiffeFormatter spiffe.URIFormatter) (*SiaCertData, error) {
+func RegisterIdentityWithSpiffeFormatter(athenzDomain, athenzService, athenzProvider, ztsUrl, instanceId, attestationData, spiffeTrustDomain string, sanDNSDomains []string, csrSubjectFields CsrSubjectFields, instanceIdSanDNS bool, privateKey crypto.Signer, spiffeFormatter spiffe.URIFormatter) (*SiaCertData, error) {
 	if spiffeFormatter == nil {
 		spiffeFormatter = spiffe.GetDefaultFormatter()
 	}
