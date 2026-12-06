@@ -47,6 +47,8 @@ import java.util.Set;
  * Each file is replaced atomically. All new files are prepared before any
  * of them is replaced and if the certificate cannot be replaced, the
  * previous key is restored so the key and certificate always match.
+ * The previous key is kept in memory until a new identity is published
+ * since the files are not reused across restarts.
  */
 public class FileSelfIdentityStore implements SelfIdentityStore {
 
@@ -58,8 +60,6 @@ public class FileSelfIdentityStore implements SelfIdentityStore {
     static final String CERT_FILE_NAME    = "zts.cert.pem";
     static final String CA_CERT_FILE_NAME = "ca.cert.pem";
 
-    static final String KEY_BACKUP_FILE_NAME = "." + KEY_FILE_NAME + ".bak";
-
     private static final Set<PosixFilePermission> DIR_PERMISSIONS = EnumSet.of(PosixFilePermission.OWNER_READ,
             PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE);
     private static final Set<PosixFilePermission> PRIVATE_FILE_PERMISSIONS = EnumSet.of(
@@ -70,6 +70,11 @@ public class FileSelfIdentityStore implements SelfIdentityStore {
 
     final File identityDir;
     final FilesHelper filesHelper;
+
+    // key that matches the published certificate (null if this store has
+    // not published an identity yet)
+
+    String publishedKeyPem = null;
 
     public FileSelfIdentityStore() throws ServerResourceException {
         this(new FilesHelper());
@@ -102,7 +107,8 @@ public class FileSelfIdentityStore implements SelfIdentityStore {
             // prepare all the new files before replacing any of them so that
             // a failure here does not touch the currently published files
 
-            writeTempFile(KEY_FILE_NAME, toPkcs8Pem(privateKey), PRIVATE_FILE_PERMISSIONS);
+            final String keyPem = toPkcs8Pem(privateKey);
+            writeTempFile(KEY_FILE_NAME, keyPem, PRIVATE_FILE_PERMISSIONS);
             writeTempFile(CERT_FILE_NAME, toPem(certificateChain), PUBLIC_FILE_PERMISSIONS);
             if (caCertificates != null && !caCertificates.isEmpty()) {
                 writeTempFile(CA_CERT_FILE_NAME, toPem(caCertificates), PUBLIC_FILE_PERMISSIONS);
@@ -113,13 +119,13 @@ public class FileSelfIdentityStore implements SelfIdentityStore {
                 replaceFile(CA_CERT_FILE_NAME);
             }
             replaceKeyAndCert();
+            publishedKeyPem = keyPem;
         } catch (IOException ex) {
             throw error("unable to write self identity files: " + ex.getMessage());
         } finally {
             deleteQuietly(tempFile(KEY_FILE_NAME));
             deleteQuietly(tempFile(CERT_FILE_NAME));
             deleteQuietly(tempFile(CA_CERT_FILE_NAME));
-            deleteQuietly(new File(identityDir, KEY_BACKUP_FILE_NAME));
         }
     }
 
@@ -157,38 +163,34 @@ public class FileSelfIdentityStore implements SelfIdentityStore {
 
     void replaceKeyAndCert() throws IOException {
 
-        // the key and certificate must be used as a pair, so we back up the
-        // current key and restore it if the certificate cannot be replaced
-
-        final File keyFile = new File(identityDir, KEY_FILE_NAME);
-        final File keyBackupFile = new File(identityDir, KEY_BACKUP_FILE_NAME);
-        final boolean keyBackedUp = keyFile.exists();
-        if (keyBackedUp) {
-            filesHelper.copy(keyFile, keyBackupFile);
-        }
+        // the key and certificate must be used as a pair, so we restore
+        // the published key if the certificate cannot be replaced
 
         replaceFile(KEY_FILE_NAME);
         try {
             replaceFile(CERT_FILE_NAME);
         } catch (IOException ex) {
-            restoreKey(keyFile, keyBackedUp ? keyBackupFile : null);
+            restoreKey();
             throw ex;
         }
     }
 
-    void restoreKey(final File keyFile, final File keyBackupFile) {
+    void restoreKey() {
 
-        // without a previous key there is no certificate for the new key
-        // either, so we remove the new key
+        // the published key is kept in memory until a new identity is
+        // published, so a failed restore is retried by the next refresh.
+        // without a published identity there is no certificate for the
+        // new key either, so we remove the new key
 
         try {
-            if (keyBackupFile != null) {
-                filesHelper.move(keyBackupFile, keyFile);
+            if (publishedKeyPem != null) {
+                writeTempFile(KEY_FILE_NAME, publishedKeyPem, PRIVATE_FILE_PERMISSIONS);
+                replaceFile(KEY_FILE_NAME);
             } else {
-                filesHelper.delete(keyFile);
+                filesHelper.delete(new File(identityDir, KEY_FILE_NAME));
             }
         } catch (IOException ex) {
-            LOGGER.error("FileSelfIdentityStore: unable to restore {}: {}", keyFile.getPath(), ex.getMessage());
+            LOGGER.error("FileSelfIdentityStore: unable to restore the published key: {}", ex.getMessage());
         }
     }
 

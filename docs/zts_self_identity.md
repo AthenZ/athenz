@@ -61,7 +61,9 @@ certificates:
 
 The default store writes the following files into `athenz.zts.self_identity.dir`.
 The directory is created if necessary and restricted to the owner (mode 0700).
-Each file is replaced atomically.
+Each file is replaced atomically by renaming a new file, so mount the directory
+instead of the individual files into containers, and consumers must reopen the
+files by path to pick up a refreshed identity.
 
 | File | Content |
 |---|---|
@@ -126,4 +128,13 @@ startup, ZTS fails to start; otherwise the refresh is retried.
   based authentication or an externally provisioned certificate for ZMS.
 - The certificate is a full `sys.auth.zts` identity. Protect the files and keep
   the expiry time short.
+- Each file is replaced atomically, but the key and the certificate cannot be
+  replaced together as one atomic operation. Since every refresh generates a
+  new key, a consumer that reads `zts.key.pem` and `zts.cert.pem` during a
+  refresh may get a new key with the old certificate (the same applies to
+  files written by SIA with `rotate_key` enabled). Consumers must verify that
+  the key matches the certificate and reload the files if they don't. The
+  `KeyRefresher` used for the instance provider mTLS client verifies the pair
+  by default and keeps the current key until it loads a matching pair on the
+  next check.
 - Refresh failures are only reported in the server log.

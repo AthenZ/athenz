@@ -244,10 +244,8 @@ public class FileSelfIdentityStoreTest {
                 () -> store.storeIdentity(newKey, List.of(newCert), List.of(caCert)));
         assertTrue(ex.getMessage().contains("disk full"));
 
-        Mockito.verify(filesHelper, Mockito.times(2)).move(
+        Mockito.verify(filesHelper, Mockito.times(3)).move(
                 argThat(fileNamed("." + FileSelfIdentityStore.KEY_FILE_NAME + ".tmp")),
-                argThat(fileNamed(FileSelfIdentityStore.KEY_FILE_NAME)));
-        Mockito.verify(filesHelper).move(argThat(fileNamed("." + FileSelfIdentityStore.KEY_FILE_NAME + ".bak")),
                 argThat(fileNamed(FileSelfIdentityStore.KEY_FILE_NAME)));
         assertEquals(Crypto.loadPrivateKey(readFile(FileSelfIdentityStore.KEY_FILE_NAME)).getEncoded(),
                 key.getEncoded());
@@ -353,15 +351,42 @@ public class FileSelfIdentityStoreTest {
 
         Mockito.doThrow(new IOException("disk full")).when(filesHelper)
                 .move(any(), argThat(fileNamed(FileSelfIdentityStore.CERT_FILE_NAME)));
-        Mockito.doThrow(new IOException("restore failed")).when(filesHelper)
-                .move(argThat(fileNamed("." + FileSelfIdentityStore.KEY_FILE_NAME + ".bak")), any());
+        Mockito.doCallRealMethod().doThrow(new IOException("restore failed")).when(filesHelper)
+                .move(any(), argThat(fileNamed(FileSelfIdentityStore.KEY_FILE_NAME)));
         Mockito.doThrow(new IOException("delete failed")).when(filesHelper).delete(any());
 
         PrivateKey newKey = Crypto.generateRSAPrivateKey(2048);
         ServerResourceException ex = expectThrows(ServerResourceException.class,
                 () -> store.storeIdentity(newKey, List.of(issue(newKey)), Collections.emptyList()));
         assertTrue(ex.getMessage().contains("disk full"));
-        Mockito.verify(filesHelper, Mockito.times(2)).delete(any());
+        assertEquals(Crypto.loadPrivateKey(readFile(FileSelfIdentityStore.KEY_FILE_NAME)).getEncoded(),
+                newKey.getEncoded());
+        assertEquals(readFile(FileSelfIdentityStore.CERT_FILE_NAME), Crypto.convertToPEMFormat(cert));
+
+        // the published key is kept in memory, so a rollback after another
+        // certificate failure still restores the key of the published certificate
+
+        Mockito.reset(filesHelper);
+        Mockito.doThrow(new IOException("disk full")).when(filesHelper)
+                .move(any(), argThat(fileNamed(FileSelfIdentityStore.CERT_FILE_NAME)));
+        PrivateKey nextKey = Crypto.generateECPrivateKey("prime256v1");
+        X509Certificate nextCert = issue(nextKey);
+        expectThrows(ServerResourceException.class,
+                () -> store.storeIdentity(nextKey, List.of(nextCert), Collections.emptyList()));
+        assertEquals(Crypto.loadPrivateKey(readFile(FileSelfIdentityStore.KEY_FILE_NAME)).getEncoded(),
+                key.getEncoded());
+        assertEquals(readFile(FileSelfIdentityStore.CERT_FILE_NAME), Crypto.convertToPEMFormat(cert));
+        assertConsumersCanLoadKey("RSA", 1);
+        assertEquals(permissions(identityDir.resolve(FileSelfIdentityStore.KEY_FILE_NAME)), "rw-------");
+        assertOnlyIdentityFiles(FileSelfIdentityStore.KEY_FILE_NAME, FileSelfIdentityStore.CERT_FILE_NAME);
+
+        // once the failure is resolved the new identity is stored
+
+        Mockito.reset(filesHelper);
+        store.storeIdentity(nextKey, List.of(nextCert), Collections.emptyList());
+        assertEquals(readFile(FileSelfIdentityStore.CERT_FILE_NAME), Crypto.convertToPEMFormat(nextCert));
+        assertConsumersCanLoadKey("EC", 1);
+        assertOnlyIdentityFiles(FileSelfIdentityStore.KEY_FILE_NAME, FileSelfIdentityStore.CERT_FILE_NAME);
     }
 
     private void assertCreateFails(final String message) {
