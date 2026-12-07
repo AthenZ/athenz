@@ -5019,7 +5019,7 @@ public class JDBCConnectionTest {
             assertEquals(assertions.get(0).getId(), Long.valueOf(21));
 
             Mockito.verify(mockConn, times(1)).prepareStatement(
-                    ArgumentMatchers.endsWith(" AND a.action!='assume_role';"));
+                    ArgumentMatchers.contains("a.role=n.name AND a.action!='assume_role' JOIN policy p"));
             Mockito.verify(mockPrepStmt, times(1)).setString(1, "user.joe");
             Mockito.verify(mockPrepStmt, times(0)).setString(ArgumentMatchers.eq(5), ArgumentMatchers.any());
 
