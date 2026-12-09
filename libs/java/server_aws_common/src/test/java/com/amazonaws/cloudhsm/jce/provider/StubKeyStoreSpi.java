@@ -27,6 +27,7 @@ import java.util.Enumeration;
 public class StubKeyStoreSpi extends KeyStoreSpi {
 
     public static Key key;
+    public static Key publicKey;
 
     @Override
     public Key engineGetKey(String alias, char[] password) {

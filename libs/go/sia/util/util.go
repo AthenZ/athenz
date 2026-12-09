@@ -19,6 +19,7 @@ package util
 import (
 	"bufio"
 	"bytes"
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -42,6 +43,7 @@ import (
 	"github.com/AthenZ/athenz/clients/go/zts"
 	"github.com/AthenZ/athenz/libs/go/sia/futil"
 	"github.com/AthenZ/athenz/libs/go/sia/otel"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/libs/go/sia/spiffe"
 	"github.com/AthenZ/athenz/libs/go/tls/config"
 	"github.com/ardielle/ardielle-go/rdl"
@@ -211,7 +213,7 @@ func tlsConfiguration(keyfile, certfile, cafile string) (*tls.Config, error) {
 	return config.ClientTLSConfigFromPEM(keypem, certpem, capem)
 }
 
-func GenerateX509CSR(key *rsa.PrivateKey, csrDetails CertReqDetails) (string, error) {
+func GenerateX509CSR(privateKey crypto.Signer, csrDetails CertReqDetails) (string, error) {
 	//note: RFC 6125 states that if the SAN (Subject Alternative Name)
 	//exists, it is used, not the CN. So, we will always put the Athenz
 	//name in the CN (it is *not* a DNS domain name), and put the host
@@ -234,7 +236,7 @@ func GenerateX509CSR(key *rsa.PrivateKey, csrDetails CertReqDetails) (string, er
 	}
 	template := x509.CertificateRequest{
 		Subject:            subj,
-		SignatureAlgorithm: x509.SHA256WithRSA,
+		SignatureAlgorithm: key.SignatureAlgorithm(privateKey),
 	}
 	if len(csrDetails.IpList) != 0 {
 		template.IPAddresses = make([]net.IP, 0)
@@ -245,7 +247,7 @@ func GenerateX509CSR(key *rsa.PrivateKey, csrDetails CertReqDetails) (string, er
 	template.DNSNames = csrDetails.HostList
 	template.EmailAddresses = csrDetails.EmailList
 	template.URIs = csrDetails.URIs
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &template, key)
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &template, privateKey)
 	if err != nil {
 		return "", fmt.Errorf("cannot create CSR: %v", err)
 	}
@@ -266,15 +268,28 @@ func GenerateKeyPair(bits int) (*rsa.PrivateKey, error) {
 	return rsa.GenerateKey(rand.Reader, bits)
 }
 
-func GetPEMBlock(privateKey *rsa.PrivateKey) []byte {
-	block := &pem.Block{
-		Type:  "RSA PRIVATE KEY",
-		Bytes: x509.MarshalPKCS1PrivateKey(privateKey),
+// GeneratePrivateKey generates a new private key of the given type (rsa, ec or ml-dsa)
+func GeneratePrivateKey(keyType key.Type) (crypto.Signer, error) {
+	if keyType == "" {
+		keyType = key.Default
 	}
-	return pem.EncodeToMemory(block)
+	log.Printf("Generating %s private key...\n", keyType)
+	return key.Generate(keyType)
 }
 
-func PrivatePem(privateKey *rsa.PrivateKey) string {
+// GetPEMBlock returns the PEM encoding of the given RSA, EC or ML-DSA
+// private key. RSA keys are encoded in PKCS#1 format for backward
+// compatibility. It returns nil if the key type is not supported.
+func GetPEMBlock(privateKey crypto.Signer) []byte {
+	pemBytes, err := key.MarshalPEM(privateKey)
+	if err != nil {
+		log.Printf("Unable to encode private key: %v\n", err)
+		return nil
+	}
+	return pemBytes
+}
+
+func PrivatePem(privateKey crypto.Signer) string {
 	block := GetPEMBlock(privateKey)
 	return string(block)
 }
@@ -295,20 +310,17 @@ func FileExists(path string) bool {
 	return true
 }
 
-func PrivateKeyFromFile(filename string) (*rsa.PrivateKey, error) {
+// PrivateKeyFromFile reads an RSA, EC or ML-DSA private key from the given PEM file
+func PrivateKeyFromFile(filename string) (crypto.Signer, error) {
 	log.Printf("Reading private key from %s...\n", filename)
 	pemBytes, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, err
 	}
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
-		return nil, fmt.Errorf("no PEM block found")
-	}
-	return x509.ParsePKCS1PrivateKey(block.Bytes)
+	return key.ParsePEM(pemBytes)
 }
 
-func GenerateSvcCertCSR(key *rsa.PrivateKey, options *SvcCertReqOptions) (string, error) {
+func GenerateSvcCertCSR(privateKey crypto.Signer, options *SvcCertReqOptions) (string, error) {
 
 	log.Println("Generating X.509 Service Certificate CSR...")
 
@@ -375,7 +387,7 @@ func GenerateSvcCertCSR(key *rsa.PrivateKey, options *SvcCertReqOptions) (string
 	}
 
 	csrDetails.IpList = options.IpList
-	return GenerateX509CSR(key, csrDetails)
+	return GenerateX509CSR(privateKey, csrDetails)
 }
 
 func GetSvcSpiffeUri(trustDomain, namespace, domain, service string) string {
@@ -388,7 +400,7 @@ func GetRoleSpiffeUri(trustDomain, domain, role string) string {
 	return spiffe.GetDefaultFormatter().FormatRoleURI(trustDomain, domain, role)
 }
 
-func GenerateRoleCertCSR(key *rsa.PrivateKey, options *RoleCertReqOptions) (string, error) {
+func GenerateRoleCertCSR(privateKey crypto.Signer, options *RoleCertReqOptions) (string, error) {
 
 	log.Println("Generating Role Certificate CSR...")
 
@@ -426,7 +438,7 @@ func GenerateRoleCertCSR(key *rsa.PrivateKey, options *RoleCertReqOptions) (stri
 		csrDetails.EmailList = []string{email}
 	}
 
-	return GenerateX509CSR(key, csrDetails)
+	return GenerateX509CSR(privateKey, csrDetails)
 }
 
 func GenerateSSHHostCSR(sshPubKeyFile string, domain, service, ip string, ztsCloudDomains []string) (string, error) {
@@ -601,20 +613,42 @@ func ExtractServiceName(arn, comp string) (string, string, error) {
 	return profile[:idx], profile[idx+1:], nil
 }
 
-func PrivateKey(keyFile string, rotateKey bool) (*rsa.PrivateKey, error) {
+// PrivateKey returns the private key from the given file or generates
+// a new RSA key if the file does not exist or key rotation is requested
+func PrivateKey(keyFile string, rotateKey bool) (crypto.Signer, error) {
+	privateKey, _, err := PrivateKeyWithType(keyFile, rotateKey, "")
+	return privateKey, err
+}
+
+// PrivateKeyWithType returns the private key from the given file or generates
+// a new key of the given type if the file does not exist, key rotation is
+// requested, or the existing key is not of the requested type. An empty
+// key type accepts any existing key and generates an RSA key if needed.
+// The returned boolean is true if a new key was generated.
+func PrivateKeyWithType(keyFile string, rotateKey bool, keyType key.Type) (crypto.Signer, bool, error) {
 	if rotateKey || !FileExists(keyFile) {
-		key, err := GenerateKeyPair(2048)
+		privateKey, err := GeneratePrivateKey(keyType)
 		if err != nil {
-			return nil, fmt.Errorf("cannot generate private key err: %v", err)
+			return nil, false, fmt.Errorf("cannot generate private key err: %v", err)
 		}
-		return key, err
+		return privateKey, true, nil
 	}
-	key, err := PrivateKeyFromFile(keyFile)
+	privateKey, err := PrivateKeyFromFile(keyFile)
 	if err != nil {
 		log.Printf("Unable to read private key from %s, err: %v\n", keyFile, err)
-		return nil, err
+		return nil, false, err
 	}
-	return key, err
+	if keyType != "" {
+		if existingType, _ := key.TypeOf(privateKey); existingType != keyType {
+			log.Printf("Private key in %s is of type %q, generating new %s key\n", keyFile, existingType, keyType)
+			privateKey, err = GeneratePrivateKey(keyType)
+			if err != nil {
+				return nil, false, fmt.Errorf("cannot generate private key err: %v", err)
+			}
+			return privateKey, true, nil
+		}
+	}
+	return privateKey, false, nil
 }
 
 func EnsureBackUpDir(backUpDir string) error {

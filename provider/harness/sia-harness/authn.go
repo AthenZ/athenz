@@ -18,7 +18,7 @@ package sia
 
 import (
 	"bytes"
-	"crypto/rsa"
+	"crypto"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -133,11 +133,11 @@ func GetOIDCToken(audience, harnessUrl string) (string, map[string]interface{}, 
 }
 
 // GetCSRDetails generate certificate signing request details
-func GetCSRDetails(privateKey *rsa.PrivateKey, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU string) (string, error) {
+func GetCSRDetails(privateKey crypto.Signer, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU string) (string, error) {
 	return GetCSRDetailsWithSpiffeFormatter(privateKey, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU, nil)
 }
 
-func GetCSRDetailsWithSpiffeFormatter(privateKey *rsa.PrivateKey, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU string, spiffeFormatter spiffe.URIFormatter) (string, error) {
+func GetCSRDetailsWithSpiffeFormatter(privateKey crypto.Signer, domain, service, provider, instanceId, dnsDomain, spiffeTrustDomain, subjC, subjO, subjOU string, spiffeFormatter spiffe.URIFormatter) (string, error) {
 	if spiffeFormatter == nil {
 		spiffeFormatter = spiffe.GetDefaultFormatter()
 	}

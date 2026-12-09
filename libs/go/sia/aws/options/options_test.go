@@ -33,6 +33,7 @@ import (
 
 	"github.com/AthenZ/athenz/libs/go/sia/access/config"
 	sc "github.com/AthenZ/athenz/libs/go/sia/config"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/libs/go/sia/ssh/hostkey"
 	"github.com/AthenZ/athenz/libs/go/sia/util"
 	"github.com/stretchr/testify/assert"
@@ -926,4 +927,84 @@ func TestOptionsWithServiceOnlySetup(t *testing.T) {
 
 	assert.Equal(t, opts.Threshold, sc.DefaultThreshold)
 	assert.Equal(t, opts.SshThreshold, sc.DefaultThreshold)
+}
+
+func TestOptionsWithKeyTypeConfig(t *testing.T) {
+	cfg, cfgAccount, err := getConfig("data/sia_key_type", "-service", "http://localhost:80", false, "us-west-2")
+	require.Nilf(t, err, "error should not be thrown, error: %v", err)
+	opts, e := setOptions(cfg, cfgAccount, nil, "/tmp", "1.0.0")
+	require.Nilf(t, e, "error should not be thrown, error: %v", e)
+
+	assert.Equal(t, key.MLDSA65, opts.KeyType)
+	assert.Equal(t, "host_x509_ml_dsa", opts.X509SignerKey)
+	require.Equal(t, 2, len(opts.Services))
+	for _, svc := range opts.Services {
+		switch svc.Name {
+		case "api":
+			assert.Equal(t, key.MLDSA65, svc.KeyType)
+			assert.Equal(t, "host_x509_ml_dsa", svc.X509SignerKey)
+		case "backend":
+			assert.Equal(t, key.EC, svc.KeyType)
+			assert.Equal(t, "host_x509_ec", svc.X509SignerKey)
+		default:
+			t.Errorf("unexpected service: %s", svc.Name)
+		}
+	}
+	require.Equal(t, 2, len(opts.Roles))
+	for _, role := range opts.Roles {
+		switch role.Name {
+		case "sports:role.readers":
+			assert.Equal(t, key.MLDSA65, role.KeyType)
+			assert.Equal(t, "role_x509_ml_dsa", role.X509SignerKey)
+		case "sports:role.writers":
+			assert.Equal(t, key.EC, role.KeyType)
+			assert.Equal(t, "host_x509_ec", role.X509SignerKey)
+		default:
+			t.Errorf("unexpected role: %s", role.Name)
+		}
+	}
+}
+
+func TestOptionsDefaultKeyType(t *testing.T) {
+	cfg, cfgAccount, err := getConfig("data/sia_generate_role_key", "-service", "http://localhost:80", false, "us-west-2")
+	require.Nilf(t, err, "error should not be thrown, error: %v", err)
+	opts, e := setOptions(cfg, cfgAccount, nil, "/tmp", "1.0.0")
+	require.Nilf(t, e, "error should not be thrown, error: %v", e)
+	assert.Equal(t, key.Type(""), opts.KeyType)
+	assert.Equal(t, "", opts.X509SignerKey)
+	for _, svc := range opts.Services {
+		assert.Equal(t, key.Type(""), svc.KeyType)
+		assert.Equal(t, "", svc.X509SignerKey)
+	}
+	for _, role := range opts.Roles {
+		assert.Equal(t, key.Type(""), role.KeyType)
+		assert.Equal(t, "", role.X509SignerKey)
+	}
+}
+
+func TestOptionsInvalidKeyType(t *testing.T) {
+	for _, file := range []string{"data/sia_key_type_invalid", "data/sia_key_type_invalid_service"} {
+		cfg, cfgAccount, err := getConfig(file, "-service", "http://localhost:80", false, "us-west-2")
+		require.Nilf(t, err, "error should not be thrown, error: %v", err)
+		_, e := setOptions(cfg, cfgAccount, nil, "/tmp", "1.0.0")
+		assert.NotNil(t, e, file)
+	}
+}
+
+func TestInitEnvConfigKeyType(t *testing.T) {
+	os.Setenv("ATHENZ_SIA_KEY_TYPE", "ml-dsa-87")
+	os.Setenv("ATHENZ_SIA_X509_CERT_SIGNER_KEY_ID", "host_x509_ml_dsa")
+	defer os.Unsetenv("ATHENZ_SIA_KEY_TYPE")
+	defer os.Unsetenv("ATHENZ_SIA_X509_CERT_SIGNER_KEY_ID")
+
+	cfg := &sc.Config{}
+	_, _, _ = InitEnvConfig(cfg)
+	assert.Equal(t, "ml-dsa-87", cfg.KeyType)
+	assert.Equal(t, "host_x509_ml_dsa", cfg.X509SignerKey)
+
+	// values from the config file are not overridden
+	cfg = &sc.Config{KeyType: "ec", X509SignerKey: "file_signer"}
+	_, _, _ = InitEnvConfig(cfg)
+	assert.Equal(t, "ec", cfg.KeyType)
+	assert.Equal(t, "file_signer", cfg.X509SignerKey)
 }

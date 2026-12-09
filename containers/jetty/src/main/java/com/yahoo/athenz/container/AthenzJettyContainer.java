@@ -32,6 +32,8 @@ import com.yahoo.athenz.container.config.PortUriConfigurationManager;
 import com.yahoo.athenz.container.filter.DisableTraceFilter;
 import com.yahoo.athenz.container.filter.HealthCheckFilter;
 import jakarta.servlet.DispatcherType;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.jsse.provider.BouncyCastleJsseProvider;
 import org.eclipse.jetty.deploy.DeploymentManager;
 import org.eclipse.jetty.deploy.providers.ContextProvider;
 import org.eclipse.jetty.ee10.servlet.FilterHolder;
@@ -58,6 +60,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.net.InetAddress;
+import java.security.Security;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -71,6 +74,17 @@ public class AthenzJettyContainer {
     private static final String DEFAULT_WEBAPP_DESCRIPTOR = "/etc/webdefault.xml";
 
     static final String ATHENZ_DEFAULT_EXCLUDED_PROTOCOLS = "SSLv2,SSLv3";
+    static final String PKIX_ALGORITHM = "PKIX";
+    static final String PKCS12_KEYSTORE_TYPE = "PKCS12";
+
+    // the bouncycastle jsse provider does not enable the ml-dsa signature schemes
+    // by default so we use the provider's default list (excluding sha1/sha224
+    // based schemes) with the ml-dsa schemes added at the end
+
+    static final String BCJSSE_DEFAULT_SIGNATURE_SCHEMES = "ed25519,ed448,ecdsa_secp256r1_sha256,"
+            + "ecdsa_secp384r1_sha384,ecdsa_secp521r1_sha512,rsa_pss_rsae_sha256,rsa_pss_rsae_sha384,"
+            + "rsa_pss_rsae_sha512,rsa_pss_pss_sha256,rsa_pss_pss_sha384,rsa_pss_pss_sha512,"
+            + "rsa_pkcs1_sha256,rsa_pkcs1_sha384,rsa_pkcs1_sha512,mldsa44,mldsa65,mldsa87";
 
     Server server = null;
     private String banner = null;
@@ -404,7 +418,7 @@ public class AthenzJettyContainer {
         final String excludedProtocols = System.getProperty(AthenzConsts.ATHENZ_PROP_EXCLUDED_PROTOCOLS, ATHENZ_DEFAULT_EXCLUDED_PROTOCOLS);
         final boolean renegotiationAllowed = Boolean.parseBoolean(System.getProperty(AthenzConsts.ATHENZ_PROP_RENEGOTIATION_ALLOWED, "false"));
 
-        SslContextFactory.Server sslContextFactory = new AthenzSslContextFactory();
+        AthenzSslContextFactory sslContextFactory = new AthenzSslContextFactory();
         sslContextFactory.setEndpointIdentificationAlgorithm(null);
 
         if (!StringUtil.isEmpty(keyStorePath)) {
@@ -453,7 +467,73 @@ public class AthenzJettyContainer {
         sslContextFactory.setRenegotiationAllowed(renegotiationAllowed);
         sslContextFactory.setSniRequired(false);
 
+        configureSslProvider(sslContextFactory, System.getProperty(AthenzConsts.ATHENZ_PROP_SSL_PROVIDER));
+
         return sslContextFactory;
+    }
+
+    /**
+     * Configure the JSSE provider used for the TLS connections. If not specified,
+     * the default JDK provider (SunJSSE) is used. The BouncyCastle JSSE provider
+     * (BCJSSE) supports ML-DSA signature schemes in TLS 1.3 which are required
+     * to accept ML-DSA client certificates. With BCJSSE the signature schemes
+     * are configured with the athenz.ssl_signature_schemes property, which
+     * by default includes the ML-DSA schemes. Any other value must be the name
+     * of a JSSE provider that is already registered with the JVM.
+     * @param sslContextFactory ssl context factory to configure
+     * @param sslProvider name of the jsse provider
+     */
+    void configureSslProvider(AthenzSslContextFactory sslContextFactory, final String sslProvider) {
+
+        if (StringUtil.isEmpty(sslProvider)) {
+            return;
+        }
+
+        if (BouncyCastleJsseProvider.PROVIDER_NAME.equalsIgnoreCase(sslProvider)) {
+
+            // the bc provider is added at the end of the list so the jdk
+            // providers (with hardware acceleration support) are still
+            // used for bulk encryption. it is required for ml-dsa
+            // signatures on jdks that do not support them natively
+
+            if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+                Security.addProvider(new BouncyCastleProvider());
+            }
+            if (Security.getProvider(BouncyCastleJsseProvider.PROVIDER_NAME) == null) {
+                Security.addProvider(new BouncyCastleJsseProvider());
+            }
+
+            LOG.info("Using SSL provider: {}", BouncyCastleJsseProvider.PROVIDER_NAME);
+            sslContextFactory.setProvider(BouncyCastleJsseProvider.PROVIDER_NAME);
+            sslContextFactory.setKeyManagerFactoryAlgorithm(PKIX_ALGORITHM);
+            sslContextFactory.setTrustManagerFactoryAlgorithm(PKIX_ALGORITHM);
+
+            // jdks with native ml-dsa support return ml-dsa keys from the
+            // default pkcs12 keystore as jdk key objects that bcjsse cannot
+            // use, so we load pkcs12 stores with the bc provider. other store
+            // types (e.g. jks) are not supported by bc and keep the default
+
+            if (PKCS12_KEYSTORE_TYPE.equalsIgnoreCase(sslContextFactory.getKeyStoreType())) {
+                sslContextFactory.setKeyStoreProvider(BouncyCastleProvider.PROVIDER_NAME);
+            }
+            if (PKCS12_KEYSTORE_TYPE.equalsIgnoreCase(sslContextFactory.getTrustStoreType())) {
+                sslContextFactory.setTrustStoreProvider(BouncyCastleProvider.PROVIDER_NAME);
+            }
+
+            final String signatureSchemes = System.getProperty(AthenzConsts.ATHENZ_PROP_SSL_SIGNATURE_SCHEMES,
+                    BCJSSE_DEFAULT_SIGNATURE_SCHEMES);
+            LOG.info("Using SSL signature schemes: {}", signatureSchemes);
+            sslContextFactory.setSignatureSchemes(signatureSchemes.split(","));
+            return;
+        }
+
+        if (Security.getProvider(sslProvider) == null) {
+            LOG.error("Unknown SSL provider: {}", sslProvider);
+            throw new IllegalArgumentException("Unknown SSL provider: " + sslProvider);
+        }
+
+        LOG.info("Using SSL provider: {}", sslProvider);
+        sslContextFactory.setProvider(sslProvider);
     }
 
     void addHTTPConnector(HttpConfiguration httpConfig, int httpPort, boolean proxyProtocol,

@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/libs/go/sia/util"
 	"github.com/AthenZ/athenz/provider/azure/sia-vm/data/attestation"
 	vmutil "github.com/AthenZ/athenz/provider/azure/sia-vm/util"
@@ -32,10 +33,12 @@ import (
 
 // ConfigService represents a service to be specified by user, and specify User/Group attributes for the service
 type ConfigService struct {
-	KeyFilename  string `json:"key_filename,omitempty"`
-	CertFilename string `json:"cert_filename,omitempty"`
-	User         string `json:"user,omitempty"`
-	Group        string `json:"group,omitempty"`
+	KeyFilename   string `json:"key_filename,omitempty"`
+	CertFilename  string `json:"cert_filename,omitempty"`
+	User          string `json:"user,omitempty"`
+	Group         string `json:"group,omitempty"`
+	KeyType       string `json:"key_type,omitempty"`                //private key type for the service: rsa, ec or ml-dsa (overrides global key_type)
+	X509SignerKey string `json:"x509_cert_signer_key_id,omitempty"` //ZTS signer key id for the service certificate (overrides global value)
 }
 
 // ConfigRole represents a role to be specified by user, and specify attributes for the role
@@ -59,14 +62,16 @@ type ConfigAccount struct {
 
 // Config represents entire sia_config file
 type Config struct {
-	Version          string                   `json:"version,omitempty"`            //name of the provider
-	Service          string                   `json:"service,omitempty"`            //name of the service for the identity
-	Services         map[string]ConfigService `json:"services,omitempty"`           //names of the multiple services for the identity
-	Ssh              *bool                    `json:"ssh,omitempty"`                //ssh certificate support
-	Accounts         []ConfigAccount          `json:"accounts,omitempty"`           //array of configured accounts
-	SanDnsWildcard   bool                     `json:"sandns_wildcard,omitempty"`    //san dns wildcard support
-	SanDnsHostname   bool                     `json:"sandns_hostname,omitempty"`    //san dns hostname support
-	FileDirectUpdate bool                     `json:"file_direct_update,omitempty"` //update key/cert files directly instead of using rename
+	Version          string                   `json:"version,omitempty"`                 //name of the provider
+	Service          string                   `json:"service,omitempty"`                 //name of the service for the identity
+	Services         map[string]ConfigService `json:"services,omitempty"`                //names of the multiple services for the identity
+	Ssh              *bool                    `json:"ssh,omitempty"`                     //ssh certificate support
+	Accounts         []ConfigAccount          `json:"accounts,omitempty"`                //array of configured accounts
+	SanDnsWildcard   bool                     `json:"sandns_wildcard,omitempty"`         //san dns wildcard support
+	SanDnsHostname   bool                     `json:"sandns_hostname,omitempty"`         //san dns hostname support
+	FileDirectUpdate bool                     `json:"file_direct_update,omitempty"`      //update key/cert files directly instead of using rename
+	KeyType          string                   `json:"key_type,omitempty"`                //private key type for x.509 certificates: rsa (default), ec, ml-dsa, ml-dsa-44, ml-dsa-65, ml-dsa-87
+	X509SignerKey    string                   `json:"x509_cert_signer_key_id,omitempty"` //ZTS signer key id to request for x.509 service and role certificates
 }
 
 // Role contains role details. Attributes are set based on the config values
@@ -81,13 +86,15 @@ type Role struct {
 
 // Service represents service details. Attributes are filled in based on the config values
 type Service struct {
-	Name         string
-	KeyFilename  string
-	CertFilename string
-	User         string
-	Group        string
-	Uid          int
-	Gid          int
+	Name          string
+	KeyFilename   string
+	CertFilename  string
+	User          string
+	Group         string
+	Uid           int
+	Gid           int
+	KeyType       key.Type //private key type for the service certificate
+	X509SignerKey string   //ZTS signer key id for the service certificate
 }
 
 // Options represents settings that are derived from config file and application defaults
@@ -115,6 +122,7 @@ type Options struct {
 	FileDirectUpdate  bool                  //update key/cert files directly instead of using rename
 	AddlSanDNSEntries []string              //additional san dns entries to be added to the CSR
 	EmailAddresses    []string              //email addresses to be added to the CSR as san email entries
+	X509SignerKey     string                //ZTS signer key id for role certificates
 }
 
 func initProfileConfig(identityDocument *attestation.IdentityDocument) (*ConfigAccount, error) {
@@ -183,10 +191,19 @@ func NewOptions(bytes []byte, identityDocument *attestation.IdentityDocument, si
 	sanDnsWildcard := false
 	sanDnsHostname := false
 	fileDirectUpdate := false
+	// an unspecified key type stays empty so that refresh keeps the existing key
+	var keyType key.Type
+	x509SignerKey := ""
 	if config != nil {
 		sanDnsWildcard = config.SanDnsWildcard
 		sanDnsHostname = config.SanDnsHostname
 		fileDirectUpdate = config.FileDirectUpdate
+		if config.KeyType != "" {
+			if keyType, err = key.ParseType(config.KeyType); err != nil {
+				return nil, err
+			}
+		}
+		x509SignerKey = config.X509SignerKey
 	}
 
 	var services []Service
@@ -197,6 +214,8 @@ func NewOptions(bytes []byte, identityDocument *attestation.IdentityDocument, si
 			User: account.User,
 		}
 		s.Uid, s.Gid = util.UidGidForUserGroup(account.User, account.Group)
+		s.KeyType = keyType
+		s.X509SignerKey = x509SignerKey
 		services = append(services, s)
 	} else {
 		// sia_config and services are found
@@ -211,6 +230,16 @@ func NewOptions(bytes []byte, identityDocument *attestation.IdentityDocument, si
 		// Populate the remaining into tail
 		var tail []Service
 		for name, s := range config.Services {
+			svcKeyType := keyType
+			if s.KeyType != "" {
+				if svcKeyType, err = key.ParseType(s.KeyType); err != nil {
+					return nil, fmt.Errorf("service %s: %v", name, err)
+				}
+			}
+			svcX509SignerKey := x509SignerKey
+			if s.X509SignerKey != "" {
+				svcX509SignerKey = s.X509SignerKey
+			}
 			if name == config.Service {
 				first.KeyFilename = s.KeyFilename
 				first.CertFilename = s.CertFilename
@@ -225,6 +254,8 @@ func NewOptions(bytes []byte, identityDocument *attestation.IdentityDocument, si
 					first.Group = account.Group
 				}
 				first.Uid, first.Gid = util.UidGidForUserGroup(first.User, first.Group)
+				first.KeyType = svcKeyType
+				first.X509SignerKey = svcX509SignerKey
 			} else {
 				ts := Service{
 					Name:         name,
@@ -234,6 +265,8 @@ func NewOptions(bytes []byte, identityDocument *attestation.IdentityDocument, si
 					Group:        s.Group,
 				}
 				ts.Uid, ts.Gid = util.UidGidForUserGroup(s.User, s.Group)
+				ts.KeyType = svcKeyType
+				ts.X509SignerKey = svcX509SignerKey
 				tail = append(tail, ts)
 			}
 		}
@@ -263,6 +296,7 @@ func NewOptions(bytes []byte, identityDocument *attestation.IdentityDocument, si
 		SanDnsWildcard:   sanDnsWildcard,
 		SanDnsHostname:   sanDnsHostname,
 		FileDirectUpdate: fileDirectUpdate,
+		X509SignerKey:    x509SignerKey,
 	}, nil
 }
 

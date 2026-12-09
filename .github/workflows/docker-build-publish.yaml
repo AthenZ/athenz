@@ -21,7 +21,7 @@ permissions:
 env:
   DOCKER_BUILDX_PLATFORM: linux/amd64,linux/arm64
   DOCKER_REGISTRY_OWNER: athenz
-  GOLANG_VERSION: ^1.24
+  GOLANG_VERSION: ^1.27
   NODEJS_VERSION: ^22
   JAVA_VERSION: ^17
   JAVA_DISTRO: temurin

@@ -217,7 +217,7 @@ func TestPrivateKeySupport(test *testing.T) {
 		test.Errorf("Unable to save private key file - %v", err)
 		return
 	}
-	key, err = PrivateKeyFromFile(fileName)
+	_, err = PrivateKeyFromFile(fileName)
 	os.Remove(fileName)
 	if err != nil {
 		test.Errorf("Unable to read private key file - %v", err)

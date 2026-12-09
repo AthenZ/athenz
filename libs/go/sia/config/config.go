@@ -21,6 +21,7 @@ import (
 
 	ac "github.com/AthenZ/athenz/libs/go/sia/access/config"
 	"github.com/AthenZ/athenz/libs/go/sia/host/provider"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/libs/go/sia/spiffe"
 	"github.com/AthenZ/athenz/libs/go/sia/ssh/hostkey"
 )
@@ -38,6 +39,8 @@ type ConfigService struct {
 	SDSNodeId      string  `json:"sds_node_id,omitempty"`
 	SDSNodeCluster string  `json:"sds_node_cluster,omitempty"`
 	Threshold      float64 `json:"cert_threshold_to_check,omitempty"`
+	KeyType        string  `json:"key_type,omitempty"`                //private key type for the service: rsa, ec or ml-dsa (overrides global key_type)
+	X509SignerKey  string  `json:"x509_cert_signer_key_id,omitempty"` //ZTS signer key id for the service certificate (overrides global value)
 }
 
 // ConfigRole represents a role to be specified by user, and specify attributes for the role
@@ -48,6 +51,7 @@ type ConfigRole struct {
 	User       string  `json:"user,omitempty"`        //user owner on the role identity key
 	Group      string  `json:"group,omitempty"`       //group owner on the role identity key
 	Threshold  float64 `json:"cert_threshold_to_check,omitempty"`
+	X509SignerKey string `json:"x509_cert_signer_key_id,omitempty"` //ZTS signer key id for the role certificate (overrides global value)
 }
 
 // ConfigAccount represents each of the accounts that can be specified in the config file
@@ -84,6 +88,8 @@ type Config struct {
 	Accounts          []ConfigAccount          `json:"accounts,omitempty"`                   //array of configured accounts ( kept for backward compatibility sake )
 	GenerateRoleKey   bool                     `json:"generate_role_key,omitempty"`          //private key to be generated for role certificate
 	RotateKey         bool                     `json:"rotate_key,omitempty"`                 //rotate private key support
+	KeyType           string                   `json:"key_type,omitempty"`                   //private key type for x.509 certificates: rsa (default), ec, ml-dsa, ml-dsa-44, ml-dsa-65, ml-dsa-87
+	X509SignerKey     string                   `json:"x509_cert_signer_key_id,omitempty"`    //ZTS signer key id to request for x.509 service and role certificates
 	User              string                   `json:"user,omitempty"`                       //the username to chown the cert/key dirs to. If absent, then root
 	Group             string                   `json:"group,omitempty"`                      //the group name to chown the cert/key dirs to. If absent, then athenz
 	SDSUdsPath        string                   `json:"sds_uds_path,omitempty"`               //uds path if the agent should support uds connections
@@ -142,6 +148,8 @@ type Role struct {
 	Gid              int
 	FileMode         int
 	Threshold        float64
+	KeyType          key.Type //private key type when generating a separate role key
+	X509SignerKey    string   //ZTS signer key id for the role certificate
 }
 
 // Service represents service details. Attributes are filled in based on the config values
@@ -159,6 +167,8 @@ type Service struct {
 	SDSNodeId      string
 	SDSNodeCluster string
 	Threshold      float64
+	KeyType        key.Type //private key type for the service certificate
+	X509SignerKey  string   //ZTS signer key id for the service certificate
 }
 
 // Options represents settings that are derived from config file and application defaults
@@ -190,6 +200,8 @@ type Options struct {
 	ZTSServerName          string              //ZTS server name, if necessary for tls
 	GenerateRoleKey        bool                //option to generate a separate key for role certificates
 	RotateKey              bool                //rotate the private key when refreshing certificates
+	KeyType                key.Type            //default private key type for x.509 certificates
+	X509SignerKey          string              //default ZTS signer key id for x.509 certificates
 	BackupDir              string              //backup directory for key/cert rotation
 	MainDir                string              //sia main directory (athenz.conf and done files), defaults to /var/lib/sia
 	CertCountryName        string              //generated x.509 certificate country name

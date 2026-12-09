@@ -45,6 +45,7 @@ import java.util.Map;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.Security;
 import java.security.cert.X509Certificate;
@@ -676,6 +677,15 @@ public class AwsCrypkiSignerFactoryTest {
                     "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so", null, "pkcs11-label",
                     "pin".toCharArray(), ca);
             assertEquals(key.getPrivateKey(), pair.getPrivate());
+            assertEquals(key.getProvider(), configured);
+
+            PrivateKey mlDsaKey = Mockito.mock(PrivateKey.class);
+            Mockito.when(mlDsaKey.getAlgorithm()).thenReturn("ML-DSA-65");
+            Mockito.when(store.getKey(Mockito.eq("ml-dsa-label"), Mockito.any())).thenReturn(mlDsaKey);
+            CrypkiException mlDsaEx = expectThrows(CrypkiException.class, () -> AwsCloudHsmClient.loadSunPkcs11(
+                    "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so", null, "ml-dsa-label",
+                    "pin".toCharArray(), ca));
+            assertTrue(mlDsaEx.getMessage().contains("CloudHSM JCE"));
 
             Mockito.when(store.getKey(Mockito.eq("missing"), Mockito.any())).thenReturn(null);
             expectThrows(CrypkiException.class, () -> AwsCloudHsmClient.loadSunPkcs11(

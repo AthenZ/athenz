@@ -115,6 +115,8 @@ public class Crypto {
     public static final String ECDSA_SHA1 = "SHA1withECDSA";
     public static final String ECDSA_SHA256 = "SHA256withECDSA";
 
+    public static final String ML_DSA = "ML-DSA";
+
     public static final String ES256 = "ES256";
     public static final String RS256 = "RS256";
 
@@ -247,12 +249,24 @@ public class Crypto {
         return ybase64(bsig);
     }
 
+    public static boolean isMlDsa(String keyAlgorithm) {
+        return keyAlgorithm != null && keyAlgorithm.toUpperCase().startsWith(ML_DSA);
+    }
+
     static String getSignatureAlgorithm(String keyAlgorithm) throws NoSuchAlgorithmException {
         return getSignatureAlgorithm(keyAlgorithm, SHA256);
     }
 
     static String getSignatureAlgorithm(String keyAlgorithm, String digestAlgorithm) throws NoSuchAlgorithmException {
         String signatureAlgorithm = null;
+        if (isMlDsa(keyAlgorithm)) {
+
+            // ML-DSA (FIPS 204) signs the message directly so there is
+            // no separate digest algorithm. The key algorithm name
+            // (e.g. ML-DSA-65) is also the signature algorithm name
+
+            return keyAlgorithm.toUpperCase();
+        }
         switch (keyAlgorithm) {
             case RSA:
                 if (SHA256.equals(digestAlgorithm)) {
@@ -761,7 +775,16 @@ public class Crypto {
 
     public static PublicKey extractPublicKey(PrivateKey privateKey) throws CryptoException {
 
-        // we only support RSA and ECDSA private keys
+        // we only support RSA, ECDSA and ML-DSA private keys
+
+        if (isMlDsa(privateKey.getAlgorithm())) {
+            if (privateKey instanceof org.bouncycastle.jcajce.interfaces.MLDSAPrivateKey) {
+                return ((org.bouncycastle.jcajce.interfaces.MLDSAPrivateKey) privateKey).getPublicKey();
+            }
+            final String msg = "Unable to extract public key from ML-DSA private key: " + privateKey.getClass().getName();
+            LOG.error("extractPublicKey: {}", msg);
+            throw new CryptoException(msg);
+        }
 
         PublicKey publicKey;
         switch (privateKey.getAlgorithm()) {

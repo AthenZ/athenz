@@ -16,5 +16,6 @@
 package com.amazonaws.cloudhsm.jce.provider.attributes;
 
 public enum ObjectClassType {
-    PRIVATE_KEY
+    PRIVATE_KEY,
+    PUBLIC_KEY
 }

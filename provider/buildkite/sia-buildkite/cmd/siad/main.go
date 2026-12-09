@@ -17,10 +17,9 @@
 package main
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
 	"flag"
 	"github.com/AthenZ/athenz/clients/go/zts"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/libs/go/sia/util"
 	"github.com/AthenZ/athenz/provider/buildkite/sia-buildkite"
 	"log"
@@ -41,7 +40,10 @@ func main() {
 	var showVersion bool
 	var expiryTime int
 	flag.StringVar(&oidcToken, "build-kite-token", "", "BuildKite OIDC token")
+	var keyTypeName, x509SignerKey string
 	flag.StringVar(&keyFile, "key-file", "", "output private key file")
+	flag.StringVar(&keyTypeName, "key-type", "rsa", "private key type: rsa, ec, ml-dsa, ml-dsa-44, ml-dsa-65 or ml-dsa-87 (optional)")
+	flag.StringVar(&x509SignerKey, "x509-cert-signer-key-id", "", "ZTS signer key id to request for the x.509 certificate (optional)")
 	flag.StringVar(&certFile, "cert-file", "", "output certificate file")
 	flag.StringVar(&signerCertFile, "signer-cert-file", "", "output signer certificate file (optional)")
 	flag.StringVar(&domain, "domain", "", "domain of service")
@@ -113,9 +115,13 @@ func main() {
 	log.Printf("Resource for main service: %s\n", domain+":"+mainResource)
 	log.Printf("Resource for PR service:   %s\n", domain+":"+prResource)
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	keyType, err := key.ParseType(keyTypeName)
 	if err != nil {
-		log.Fatalf("unable to generate rsa private key: %v\n", err)
+		log.Fatalf("invalid key type: %v\n", err)
+	}
+	privateKey, err := util.GeneratePrivateKey(keyType)
+	if err != nil {
+		log.Fatalf("unable to generate %s private key: %v\n", keyType, err)
 	}
 
 	// generate a csr for this service
@@ -140,6 +146,9 @@ func main() {
 		AttestationData: oidcToken,
 		Csr:             csrData,
 		ExpiryTime:      &certExpiryTime,
+	}
+	if x509SignerKey != "" {
+		req.X509CertSignerKeyId = zts.SimpleName(x509SignerKey)
 	}
 
 	// request a tls certificate for this service

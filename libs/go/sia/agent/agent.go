@@ -19,7 +19,7 @@ package agent
 import (
 	"bufio"
 	"context"
-	"crypto/rsa"
+	"crypto"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -41,6 +41,7 @@ import (
 	"github.com/AthenZ/athenz/libs/go/sia/http"
 	"github.com/AthenZ/athenz/libs/go/sia/options"
 	"github.com/AthenZ/athenz/libs/go/sia/otel"
+	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
 	"github.com/AthenZ/athenz/libs/go/sia/sds"
 	"github.com/AthenZ/athenz/libs/go/sia/ssh/hostkey"
 	"github.com/AthenZ/athenz/libs/go/sia/util"
@@ -91,13 +92,25 @@ func GetPrevRoleCertDates(certFile string) (*rdl.Timestamp, *rdl.Timestamp, erro
 	return notBefore, notAfter, nil
 }
 
-func RoleKey(rotateKey bool, roleKey, svcKey string) (*rsa.PrivateKey, error) {
+func RoleKey(rotateKey bool, roleKey, svcKey string) (crypto.Signer, error) {
+	privateKey, _, err := RoleKeyWithType(rotateKey, roleKey, svcKey, "")
+	return privateKey, err
+}
+
+// RoleKeyWithType returns the private key for a role certificate. A new key
+// of the given type is generated if rotation is requested or the existing
+// role key is not of the requested type. Otherwise, the existing role key or
+// the service key is returned. The returned boolean is true if a new key was
+// generated.
+func RoleKeyWithType(rotateKey bool, roleKey, svcKey string, keyType key.Type) (crypto.Signer, bool, error) {
 	if rotateKey {
-		return util.GenerateKeyPair(2048)
+		privateKey, err := util.GeneratePrivateKey(keyType)
+		return privateKey, err == nil, err
 	} else if roleKey != "" && util.FileExists(roleKey) {
-		return util.PrivateKeyFromFile(roleKey)
+		return util.PrivateKeyWithType(roleKey, false, keyType)
 	} else {
-		return util.PrivateKeyFromFile(svcKey)
+		privateKey, err := util.PrivateKeyFromFile(svcKey)
+		return privateKey, false, err
 	}
 }
 
@@ -137,11 +150,12 @@ func GetRoleCertificates(ztsUrl string, opts *sc.Options) (int, []string) {
 		}
 		client.AddCredentials("User-Agent", opts.Version)
 
-		var key *rsa.PrivateKey
+		var privateKey crypto.Signer
+		newRoleKey := false
 		if opts.GenerateRoleKey {
-			key, err = RoleKey(opts.RotateKey, role.RoleKeyFilename, svcKeyFile)
+			privateKey, newRoleKey, err = RoleKeyWithType(opts.RotateKey, role.RoleKeyFilename, svcKeyFile, role.KeyType)
 		} else {
-			key, err = util.PrivateKeyFromFile(svcKeyFile)
+			privateKey, err = util.PrivateKeyFromFile(svcKeyFile)
 		}
 		if err != nil {
 			log.Printf("unable to read private key role %s, err: %v\n", role.Name, err)
@@ -165,13 +179,16 @@ func GetRoleCertificates(ztsUrl string, opts *sc.Options) (int, []string) {
 			SpiffeTrustDomain:  opts.SpiffeTrustDomain,
 			SpiffeURIFormatter: opts.SpiffeURIFormatter,
 		}
-		csr, err := util.GenerateRoleCertCSR(key, roleCertReqOptions)
+		csr, err := util.GenerateRoleCertCSR(privateKey, roleCertReqOptions)
 		if err != nil {
 			log.Printf("unable to generate CSR for %s, err: %v\n", role.Name, err)
 			failures = append(failures, role.Name)
 			continue
 		}
 		roleRequest.Csr = csr
+		if role.X509SignerKey != "" {
+			roleRequest.X509CertSignerKeyId = zts.SimpleName(role.X509SignerKey)
+		}
 		if role.ExpiryTime > 0 {
 			roleRequest.ExpiryTime = int64(role.ExpiryTime)
 		}
@@ -194,8 +211,9 @@ func GetRoleCertificates(ztsUrl string, opts *sc.Options) (int, []string) {
 			failures = append(failures, role.Name)
 			continue
 		}
-		roleKeyBytes := util.PrivatePem(key)
-		err = util.SaveRoleCertKey([]byte(roleKeyBytes), []byte(roleCert.X509Certificate), role.RoleKeyFilename, role.RoleCertFilename, svcKeyFile, role.Name, role.Uid, role.Gid, role.FileMode, opts.GenerateRoleKey, opts.RotateKey, opts.BackupDir, opts.FileDirectUpdate)
+		roleKeyBytes := util.PrivatePem(privateKey)
+		// a new role key generated because of a key type change must be written like a rotated key
+		err = util.SaveRoleCertKey([]byte(roleKeyBytes), []byte(roleCert.X509Certificate), role.RoleKeyFilename, role.RoleCertFilename, svcKeyFile, role.Name, role.Uid, role.Gid, role.FileMode, opts.GenerateRoleKey, opts.RotateKey || newRoleKey, opts.BackupDir, opts.FileDirectUpdate)
 		if err != nil {
 			log.Printf("Unable to save role cert key for role %s, err: %v\n", role.Name, err)
 			// Record failure
@@ -283,7 +301,7 @@ func registerService(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 
 func registerSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 
-	key, err := util.GenerateKeyPair(2048)
+	privateKey, err := util.GeneratePrivateKey(svc.KeyType)
 	if err != nil {
 		return err
 	}
@@ -325,7 +343,7 @@ func registerSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 	if opts.PrivateIp != "" {
 		svcCertReqOptions.IpList = []string{opts.PrivateIp}
 	}
-	csr, err := util.GenerateSvcCertCSR(key, svcCertReqOptions)
+	csr, err := util.GenerateSvcCertCSR(privateKey, svcCertReqOptions)
 	if err != nil {
 		return err
 	}
@@ -351,6 +369,9 @@ func registerSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 		Hostname:          zts.DomainName(hostname),
 		Namespace:         zts.SimpleName(opts.SpiffeNamespace),
 	}
+	if svc.X509SignerKey != "" {
+		info.X509CertSignerKeyId = zts.SimpleName(svc.X509SignerKey)
+	}
 	if svc.ExpiryTime > 0 && svc.ExpiryTime <= math.MaxInt32 {
 		expiryTime := int32(svc.ExpiryTime)
 		info.ExpiryTime = &expiryTime
@@ -370,7 +391,7 @@ func registerSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 		return err
 	}
 	svcKeyFile := util.GetSvcKeyFileName(opts.KeyDir, svc.KeyFilename, opts.Domain, svc.Name)
-	err = util.UpdateFile(svcKeyFile, []byte(util.PrivatePem(key)), svc.Uid, svc.Gid, 0440, opts.FileDirectUpdate, true)
+	err = util.UpdateFile(svcKeyFile, []byte(util.PrivatePem(privateKey)), svc.Uid, svc.Gid, 0440, opts.FileDirectUpdate, true)
 	if err != nil {
 		tracker.RecordRefreshFailure(serviceName, err)
 		return err
@@ -411,21 +432,21 @@ func registerSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 
 func setUpAttestationRequest(opts *sc.Options, service, ztsUrl string) *provider.AttestationRequest {
 	return &provider.AttestationRequest{
-		MetaEndPoint:                    opts.MetaEndPoint,
-		Domain:                          opts.Domain,
-		Service:                         service,
-		ZTSUrl:                          ztsUrl,
-		Account:                         opts.Account,
-		Region:                          opts.Region,
-		OmitDomain:                      opts.OmitDomain,
-		UseRegionalSTS:                  opts.UseRegionalSTS,
-		EC2Document:                     opts.EC2Document,
-		EC2Signature:                    opts.EC2Signature,
-		RolePath:                        opts.RolePath,
-		UseWebIdentityToken:             opts.UseWebIdentityToken,
-		WebIdentityAudience:             opts.WebIdentityAudience,
-		WebIdentitySigningAlgorithm:     opts.WebIdentitySigningAlgorithm,
-		WebIdentityDurationSeconds:      opts.WebIdentityDurationSeconds,
+		MetaEndPoint:                opts.MetaEndPoint,
+		Domain:                      opts.Domain,
+		Service:                     service,
+		ZTSUrl:                      ztsUrl,
+		Account:                     opts.Account,
+		Region:                      opts.Region,
+		OmitDomain:                  opts.OmitDomain,
+		UseRegionalSTS:              opts.UseRegionalSTS,
+		EC2Document:                 opts.EC2Document,
+		EC2Signature:                opts.EC2Signature,
+		RolePath:                    opts.RolePath,
+		UseWebIdentityToken:         opts.UseWebIdentityToken,
+		WebIdentityAudience:         opts.WebIdentityAudience,
+		WebIdentitySigningAlgorithm: opts.WebIdentitySigningAlgorithm,
+		WebIdentityDurationSeconds:  opts.WebIdentityDurationSeconds,
 	}
 }
 
@@ -435,12 +456,43 @@ func refreshService(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 	return err
 }
 
+// rolesShareServiceKey returns true if role certificates are issued with
+// the given service's private key (generate_role_key is false)
+func rolesShareServiceKey(svcName string, opts *sc.Options) bool {
+	if opts.GenerateRoleKey {
+		return false
+	}
+	for _, role := range opts.Roles {
+		if role.Service == svcName {
+			return true
+		}
+	}
+	return false
+}
+
+// serviceKeyType returns the key type to request when refreshing the service
+// key. If role certificates share the service key, replacing it would leave the
+// existing role certificates paired with the wrong private key, so just like
+// rotate_key, key type changes are not applied and the existing key is kept.
+func serviceKeyType(svc sc.Service, keyFile string, opts *sc.Options) key.Type {
+	if svc.KeyType == "" || !rolesShareServiceKey(svc.Name, opts) {
+		return svc.KeyType
+	}
+	if privateKey, err := util.PrivateKeyFromFile(keyFile); err == nil {
+		if existingType, _ := key.TypeOf(privateKey); existingType != svc.KeyType {
+			log.Printf("Cannot change key type of %s from %q to %q since role certificates share the service key, set generate_role_key to true or register a new instance\n",
+				keyFile, existingType, svc.KeyType)
+		}
+	}
+	return ""
+}
+
 func refreshSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 
 	keyFile := util.GetSvcKeyFileName(opts.KeyDir, svc.KeyFilename, opts.Domain, svc.Name)
 	certFile := util.GetSvcCertFileName(opts.CertDir, svc.CertFilename, opts.Domain, svc.Name)
 
-	key, err := util.PrivateKey(keyFile, opts.RotateKey)
+	privateKey, newKey, err := util.PrivateKeyWithType(keyFile, opts.RotateKey, serviceKeyType(svc, keyFile, opts))
 	if err != nil {
 		log.Printf("Unable to read private key from %s, err: %v\n", keyFile, err)
 		return err
@@ -483,7 +535,7 @@ func refreshSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 	if opts.PrivateIp != "" {
 		svcCertReqOptions.IpList = []string{opts.PrivateIp}
 	}
-	csr, err := util.GenerateSvcCertCSR(key, svcCertReqOptions)
+	csr, err := util.GenerateSvcCertCSR(privateKey, svcCertReqOptions)
 	if err != nil {
 		log.Printf("Unable to generate CSR for %s, err: %v\n", opts.Name, err)
 		return err
@@ -508,6 +560,9 @@ func refreshSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 		Hostname:          zts.DomainName(hostname),
 		Namespace:         zts.SimpleName(opts.SpiffeNamespace),
 	}
+	if svc.X509SignerKey != "" {
+		info.X509CertSignerKeyId = zts.SimpleName(svc.X509SignerKey)
+	}
 	if svc.ExpiryTime > 0 && svc.ExpiryTime <= math.MaxInt32 {
 		expiryTime := int32(svc.ExpiryTime)
 		info.ExpiryTime = &expiryTime
@@ -528,9 +583,10 @@ func refreshSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 		return err
 	}
 
-	svcKeyBytes := util.PrivatePem(key)
+	svcKeyBytes := util.PrivatePem(privateKey)
 	svcCertBytes := []byte(ident.X509Certificate)
-	err = util.SaveServiceCertKey([]byte(svcKeyBytes), svcCertBytes, keyFile, certFile, serviceName, svc.Uid, svc.Gid, svc.FileMode, opts.RotateKey, opts.BackupDir, opts.FileDirectUpdate)
+	// a new key generated because of a key type change must be written like a rotated key
+	err = util.SaveServiceCertKey([]byte(svcKeyBytes), svcCertBytes, keyFile, certFile, serviceName, svc.Uid, svc.Gid, svc.FileMode, opts.RotateKey || newKey, opts.BackupDir, opts.FileDirectUpdate)
 	if err != nil {
 		tracker.RecordRefreshFailure(serviceName, err)
 		return err
