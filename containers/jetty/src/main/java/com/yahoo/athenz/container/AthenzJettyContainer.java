@@ -75,6 +75,7 @@ public class AthenzJettyContainer {
 
     static final String ATHENZ_DEFAULT_EXCLUDED_PROTOCOLS = "SSLv2,SSLv3";
     static final String PKIX_ALGORITHM = "PKIX";
+    static final String PKCS12_KEYSTORE_TYPE = "PKCS12";
 
     // the bouncycastle jsse provider does not enable the ml-dsa signature schemes
     // by default so we use the provider's default list (excluding sha1/sha224
@@ -506,6 +507,18 @@ public class AthenzJettyContainer {
             sslContextFactory.setProvider(BouncyCastleJsseProvider.PROVIDER_NAME);
             sslContextFactory.setKeyManagerFactoryAlgorithm(PKIX_ALGORITHM);
             sslContextFactory.setTrustManagerFactoryAlgorithm(PKIX_ALGORITHM);
+
+            // jdks with native ml-dsa support return ml-dsa keys from the
+            // default pkcs12 keystore as jdk key objects that bcjsse cannot
+            // use, so we load pkcs12 stores with the bc provider. other store
+            // types (e.g. jks) are not supported by bc and keep the default
+
+            if (PKCS12_KEYSTORE_TYPE.equalsIgnoreCase(sslContextFactory.getKeyStoreType())) {
+                sslContextFactory.setKeyStoreProvider(BouncyCastleProvider.PROVIDER_NAME);
+            }
+            if (PKCS12_KEYSTORE_TYPE.equalsIgnoreCase(sslContextFactory.getTrustStoreType())) {
+                sslContextFactory.setTrustStoreProvider(BouncyCastleProvider.PROVIDER_NAME);
+            }
 
             final String signatureSchemes = System.getProperty(AthenzConsts.ATHENZ_PROP_SSL_SIGNATURE_SCHEMES,
                     BCJSSE_DEFAULT_SIGNATURE_SCHEMES);

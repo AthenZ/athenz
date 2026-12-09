@@ -151,6 +151,8 @@ public class AthenzSslProviderTest {
         SslContextFactory.Server sslContextFactory = container.createSSLContextObject(false);
         assertNull(sslContextFactory.getProvider());
         assertNotEquals(sslContextFactory.getKeyManagerFactoryAlgorithm(), AthenzJettyContainer.PKIX_ALGORITHM);
+        assertNull(sslContextFactory.getKeyStoreProvider());
+        assertNull(sslContextFactory.getTrustStoreProvider());
     }
 
     @Test
@@ -161,6 +163,8 @@ public class AthenzSslProviderTest {
         assertEquals(sslContextFactory.getProvider(), BouncyCastleJsseProvider.PROVIDER_NAME);
         assertEquals(sslContextFactory.getKeyManagerFactoryAlgorithm(), AthenzJettyContainer.PKIX_ALGORITHM);
         assertEquals(sslContextFactory.getTrustManagerFactoryAlgorithm(), AthenzJettyContainer.PKIX_ALGORITHM);
+        assertEquals(sslContextFactory.getKeyStoreProvider(), BouncyCastleProvider.PROVIDER_NAME);
+        assertEquals(sslContextFactory.getTrustStoreProvider(), BouncyCastleProvider.PROVIDER_NAME);
         assertNotNull(Security.getProvider(BouncyCastleJsseProvider.PROVIDER_NAME));
         assertNotNull(Security.getProvider(BouncyCastleProvider.PROVIDER_NAME));
         assertEquals(((AthenzSslContextFactory) sslContextFactory).getSignatureSchemes(),
@@ -192,6 +196,24 @@ public class AthenzSslProviderTest {
                 Security.addProvider(new BouncyCastleProvider());
             }
         }
+    }
+
+    @Test
+    public void testBcJsseKeepsDefaultProviderForNonPkcs12Stores() {
+        AthenzJettyContainer container = new AthenzJettyContainer();
+        AthenzSslContextFactory sslContextFactory = new AthenzSslContextFactory();
+        sslContextFactory.setKeyStoreType("JKS");
+        sslContextFactory.setTrustStoreType("JKS");
+        container.configureSslProvider(sslContextFactory, BouncyCastleJsseProvider.PROVIDER_NAME);
+        assertNull(sslContextFactory.getKeyStoreProvider());
+        assertNull(sslContextFactory.getTrustStoreProvider());
+
+        sslContextFactory = new AthenzSslContextFactory();
+        sslContextFactory.setKeyStoreType("pkcs12");
+        sslContextFactory.setTrustStoreType("JKS");
+        container.configureSslProvider(sslContextFactory, BouncyCastleJsseProvider.PROVIDER_NAME);
+        assertEquals(sslContextFactory.getKeyStoreProvider(), BouncyCastleProvider.PROVIDER_NAME);
+        assertNull(sslContextFactory.getTrustStoreProvider());
     }
 
     @Test
@@ -336,7 +358,10 @@ public class AthenzSslProviderTest {
 
     private String sendRequest(int port, PrivateKey clientKey, X509Certificate clientCert) throws Exception {
 
-        KeyStore clientKeyStore = KeyStore.getInstance("PKCS12");
+        // the bc pkcs12 keystore returns bc key objects that bcjsse can sign with.
+        // the default jdk keystore returns jdk ml-dsa keys on jdks that support them
+
+        KeyStore clientKeyStore = KeyStore.getInstance("PKCS12", BouncyCastleProvider.PROVIDER_NAME);
         clientKeyStore.load(null, null);
         clientKeyStore.setKeyEntry("client", clientKey, PASSWORD, new X509Certificate[] { clientCert, caCert });
         KeyManagerFactory kmf = KeyManagerFactory.getInstance("PKIX", BouncyCastleJsseProvider.PROVIDER_NAME);
