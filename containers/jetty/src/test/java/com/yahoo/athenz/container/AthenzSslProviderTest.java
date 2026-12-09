@@ -25,6 +25,7 @@ import org.bouncycastle.asn1.x509.ExtendedKeyUsage;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.KeyPurposeId;
 import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.cert.X509v3CertificateBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
@@ -459,7 +460,10 @@ public class AthenzSslProviderTest {
                 response.getWriter().print("no client certificate");
                 return;
             }
-            String keyAlgorithm = certs[0].getPublicKey().getAlgorithm();
+            // jdks with native ml-dsa support only report the generic ML-DSA
+            // name so we re-create the key with bc to get the parameter set
+            String keyAlgorithm = BouncyCastleProvider.getPublicKey(
+                    SubjectPublicKeyInfo.getInstance(certs[0].getPublicKey().getEncoded())).getAlgorithm();
             response.getWriter().print("subject=" + certs[0].getSubjectX500Principal().getName()
                     + "\nkeyAlgorithm=" + keyAlgorithm);
         }
