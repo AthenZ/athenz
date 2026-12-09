@@ -19,6 +19,8 @@ import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.crypki.CrypkiException;
 import com.yahoo.athenz.crypki.X509SignRequest;
 import com.yahoo.athenz.crypki.signer.SigningKey;
+import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
 import org.bouncycastle.asn1.pkcs.Attribute;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x509.BasicConstraints;
@@ -28,6 +30,7 @@ import org.bouncycastle.asn1.x509.Extensions;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.asn1.x509.KeyPurposeId;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.cert.X509v3CertificateBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
@@ -35,6 +38,7 @@ import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.jce.X509KeyUsage;
 import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder;
 import org.bouncycastle.pkcs.PKCS10CertificationRequest;
@@ -145,7 +149,7 @@ public class X509CertificateMinter {
      * RFC 9881: ML-DSA end-entity certificates must not assert keyEncipherment.
      */
     static X509KeyUsage keyUsage(PublicKey publicKey) {
-        if (publicKey != null && Crypto.isMlDsa(publicKey.getAlgorithm())) {
+        if (mlDsaParameterSet(publicKey) != null) {
             return new X509KeyUsage(X509KeyUsage.digitalSignature);
         }
         return new X509KeyUsage(X509KeyUsage.digitalSignature | X509KeyUsage.keyEncipherment);
@@ -157,13 +161,47 @@ public class X509CertificateMinter {
             // the key algorithm normally carries the parameter set, e.g. ML-DSA-65.
             // HSM providers may only report the generic ML-DSA so in that case
             // use the parameter set of the CA certificate public key
-            if (keyAlgorithm.equalsIgnoreCase(Crypto.ML_DSA) && caCertificate != null
-                    && Crypto.isMlDsa(caCertificate.getPublicKey().getAlgorithm())) {
-                return caCertificate.getPublicKey().getAlgorithm().toUpperCase();
+            if (keyAlgorithm.equalsIgnoreCase(Crypto.ML_DSA) && caCertificate != null) {
+                final String caParameterSet = mlDsaParameterSet(caCertificate.getPublicKey());
+                if (caParameterSet != null) {
+                    return caParameterSet;
+                }
             }
             return keyAlgorithm.toUpperCase();
         }
         return "EC".equalsIgnoreCase(keyAlgorithm) ? "SHA256withECDSA" : "SHA256withRSA";
+    }
+
+    /**
+     * Returns the ML-DSA parameter set (ML-DSA-44/65/87) of the given public key
+     * or null if it is not an ML-DSA key. The value is taken from the algorithm
+     * OID of the encoded key since the name reported by getAlgorithm() depends on
+     * the provider that parsed the key (e.g. generic ML-DSA or the OID itself).
+     */
+    static String mlDsaParameterSet(PublicKey publicKey) {
+        if (publicKey == null) {
+            return null;
+        }
+        final byte[] encoded = publicKey.getEncoded();
+        if (encoded != null) {
+            try {
+                final ASN1ObjectIdentifier oid = SubjectPublicKeyInfo.getInstance(encoded)
+                        .getAlgorithm().getAlgorithm();
+                if (NISTObjectIdentifiers.id_ml_dsa_44.equals(oid)) {
+                    return "ML-DSA-44";
+                } else if (NISTObjectIdentifiers.id_ml_dsa_65.equals(oid)) {
+                    return "ML-DSA-65";
+                } else if (NISTObjectIdentifiers.id_ml_dsa_87.equals(oid)) {
+                    return "ML-DSA-87";
+                }
+                return null;
+            } catch (Exception ignored) {
+                // fall back to the algorithm name below
+            }
+        }
+        final String keyAlgorithm = publicKey.getAlgorithm();
+        return Crypto.isMlDsa(keyAlgorithm) && !keyAlgorithm.equalsIgnoreCase(Crypto.ML_DSA)
+                ? keyAlgorithm.toUpperCase() : null;
     }
 
     static ContentSigner contentSigner(PrivateKey privateKey) {
@@ -175,11 +213,7 @@ public class X509CertificateMinter {
         String algorithm = signatureAlgorithm(privateKey, caCertificate);
         Exception first;
         try {
-            JcaContentSignerBuilder builder = new JcaContentSignerBuilder(algorithm);
-            if (keyProvider != null) {
-                builder.setProvider(keyProvider);
-            }
-            return builder.build(privateKey);
+            return buildContentSigner(algorithm, privateKey, keyProvider);
         } catch (Exception ex) {
             first = ex;
         }
@@ -187,13 +221,29 @@ public class X509CertificateMinter {
             if (provider.getName().startsWith("SunPKCS11")
                     || (keyProvider != null && provider == keyProvider)) {
                 try {
-                    return new JcaContentSignerBuilder(algorithm).setProvider(provider).build(privateKey);
+                    return buildContentSigner(algorithm, privateKey, provider);
                 } catch (Exception ignored) {
                     // try the next provider
                 }
             }
         }
         throw new CrypkiException("Unable to create content signer", first);
+    }
+
+    static ContentSigner buildContentSigner(String algorithm, PrivateKey privateKey, Provider provider)
+            throws OperatorCreationException {
+        if (Crypto.isMlDsa(algorithm)) {
+            // BouncyCastle only requests the parameter specific signature name
+            // (e.g. ML-DSA-65) while providers such as HSMs may only expose the
+            // generic ML-DSA signature so we try both while keeping the parameter
+            // specific algorithm identifier in the certificate
+            return X509CaCertificateGenerator.contentSigner(algorithm, privateKey, provider);
+        }
+        JcaContentSignerBuilder builder = new JcaContentSignerBuilder(algorithm);
+        if (provider != null) {
+            builder.setProvider(provider);
+        }
+        return builder.build(privateKey);
     }
 
     static ExtendedKeyUsage toExtendedKeyUsage(List<Integer> extKeyUsage) {

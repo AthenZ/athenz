@@ -26,6 +26,8 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
+import org.mockito.Mockito;
+import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
 import javax.security.auth.x500.X500Principal;
@@ -34,6 +36,8 @@ import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Provider;
+import java.security.PublicKey;
+import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.util.Date;
 
@@ -47,6 +51,13 @@ import static org.testng.Assert.expectThrows;
 public class MlDsaMinterTest {
 
     private static final Provider BC = new BouncyCastleProvider();
+
+    @BeforeClass
+    public void setup() {
+        if (Security.getProvider(BC.getName()) == null) {
+            Security.addProvider(BC);
+        }
+    }
 
     private static KeyPair mlDsaKeyPair(String paramSet) throws Exception {
         return KeyPairGenerator.getInstance(paramSet, BC).generateKeyPair();
@@ -119,6 +130,64 @@ public class MlDsaMinterTest {
         };
         assertEquals(X509CertificateMinter.signatureAlgorithm(generic, ca.getCaCertificate()), "ML-DSA-87");
         assertEquals(X509CertificateMinter.signatureAlgorithm(generic, null), "ML-DSA");
+
+        // CA certificate whose public key reports only the generic ML-DSA name
+        X509Certificate genericCaCert = Mockito.mock(X509Certificate.class);
+        Mockito.when(genericCaCert.getPublicKey()).thenReturn(
+                publicKey("ML-DSA", ca.getCaCertificate().getPublicKey().getEncoded()));
+        assertEquals(X509CertificateMinter.signatureAlgorithm(generic, genericCaCert), "ML-DSA-87");
+
+        // CA certificate with a non ML-DSA key keeps the generic name
+        X509Certificate rsaCaCert = Mockito.mock(X509Certificate.class);
+        Mockito.when(rsaCaCert.getPublicKey()).thenReturn(
+                Crypto.extractPublicKey(Crypto.generateRSAPrivateKey(2048)));
+        assertEquals(X509CertificateMinter.signatureAlgorithm(generic, rsaCaCert), "ML-DSA");
+    }
+
+    @Test
+    public void testMlDsaParameterSet() throws Exception {
+        for (String paramSet : new String[]{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}) {
+            byte[] encoded = mlDsaKeyPair(paramSet).getPublic().getEncoded();
+            assertEquals(X509CertificateMinter.mlDsaParameterSet(publicKey("ML-DSA", encoded)), paramSet);
+            assertEquals(X509CertificateMinter.mlDsaParameterSet(
+                    publicKey("2.16.840.1.101.3.4.3.17", encoded)), paramSet);
+        }
+        assertNull(X509CertificateMinter.mlDsaParameterSet(null));
+        assertNull(X509CertificateMinter.mlDsaParameterSet(
+                Crypto.extractPublicKey(Crypto.generateRSAPrivateKey(2048))));
+
+        // no or invalid encoding falls back to the algorithm name
+        assertEquals(X509CertificateMinter.mlDsaParameterSet(publicKey("ml-dsa-65", null)), "ML-DSA-65");
+        assertEquals(X509CertificateMinter.mlDsaParameterSet(
+                publicKey("ML-DSA-44", new byte[]{1, 2, 3})), "ML-DSA-44");
+        assertNull(X509CertificateMinter.mlDsaParameterSet(publicKey("ML-DSA", null)));
+        assertNull(X509CertificateMinter.mlDsaParameterSet(publicKey("RSA", null)));
+    }
+
+    private static PublicKey publicKey(String algorithm, byte[] encoded) {
+        return new PublicKey() {
+            public String getAlgorithm() { return algorithm; }
+            public String getFormat() { return "X.509"; }
+            public byte[] getEncoded() { return encoded; }
+        };
+    }
+
+    @Test
+    public void testMlDsaLeafSigningWithGenericOnlyProvider() throws Exception {
+        // provider that only exposes the generic ML-DSA signature, as some HSM providers do
+        Provider genericOnly = new Provider("GenericMlDsa", "1.0", "generic ML-DSA only") {
+        };
+        genericOnly.put("Signature.ML-DSA", BC.getService("Signature", "ML-DSA").getClassName());
+        expectThrows(java.security.NoSuchAlgorithmException.class,
+                () -> java.security.Signature.getInstance("ML-DSA-65", genericOnly));
+
+        SigningKey ca = mlDsaCa("ML-DSA-65", genericOnly);
+        String pem = new X509CertificateMinter(3600).sign(ca,
+                X509SignRequest.builder().csrPem(mlDsaCsr("ML-DSA-65")).validitySeconds(60).build());
+        X509Certificate cert = Crypto.loadX509Certificate(pem);
+        cert.verify(ca.getCaCertificate().getPublicKey(), BC);
+        // the certificate carries the parameter specific ML-DSA-65 algorithm identifier
+        assertEquals(cert.getSigAlgOID(), "2.16.840.1.101.3.4.3.18");
     }
 
     @Test

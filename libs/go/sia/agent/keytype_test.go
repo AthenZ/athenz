@@ -214,3 +214,51 @@ func TestRoleKeyWithType(test *testing.T) {
 	_, _, err = RoleKeyWithType(true, roleKeyFile, svcKeyFile, "dsa")
 	assert.Error(test, err)
 }
+
+func TestRefreshInstanceKeyTypeChangeSharedRoleKey(test *testing.T) {
+	opts, certFile := refreshServiceCertSetup(test)
+	require.NotNil(test, opts)
+	keyFile := filepath.Join(opts.KeyDir, "athenz.hockey.key.pem")
+	require.Equal(test, key.RSA, keyFileType(test, keyFile))
+
+	// role certificates share the service key so the key type must not change
+	opts.GenerateRoleKey = false
+	opts.Roles = []sc.Role{{Name: "athenz:role.readers", Service: opts.Services[0].Name}}
+	opts.Services[0].KeyType = key.MLDSA87
+
+	before, err := os.ReadFile(keyFile)
+	require.NoError(test, err)
+	err = RefreshInstance("http://127.0.0.1:5084/zts/v1", opts)
+	require.NoError(test, err)
+	after, err := os.ReadFile(keyFile)
+	require.NoError(test, err)
+	assert.Equal(test, string(before), string(after))
+	assert.Equal(test, key.RSA, keyFileType(test, keyFile))
+	certPublicKeyMatches(test, certFile, keyFile)
+}
+
+func TestServiceKeyType(test *testing.T) {
+	keyFile := filepath.Join(test.TempDir(), "svc.key.pem")
+	svc := sc.Service{Name: "api", KeyType: key.MLDSA65}
+	opts := &sc.Options{}
+	assert.Equal(test, key.MLDSA65, serviceKeyType(svc, keyFile, opts))
+
+	// roles for other services or with their own keys do not block the change
+	opts.Roles = []sc.Role{{Name: "athenz:role.readers", Service: "backend"}}
+	assert.Equal(test, key.MLDSA65, serviceKeyType(svc, keyFile, opts))
+	opts.Roles = []sc.Role{{Name: "athenz:role.readers", Service: "api"}}
+	opts.GenerateRoleKey = true
+	assert.Equal(test, key.MLDSA65, serviceKeyType(svc, keyFile, opts))
+
+	// shared key keeps the existing key, with or without a key file present
+	opts.GenerateRoleKey = false
+	assert.Equal(test, key.Type(""), serviceKeyType(svc, keyFile, opts))
+	privateKey, err := util.GeneratePrivateKey(key.RSA)
+	require.NoError(test, err)
+	require.NoError(test, os.WriteFile(keyFile, []byte(util.PrivatePem(privateKey)), 0400))
+	assert.Equal(test, key.Type(""), serviceKeyType(svc, keyFile, opts))
+
+	// no key type configured is returned as is
+	svc.KeyType = ""
+	assert.Equal(test, key.Type(""), serviceKeyType(svc, keyFile, opts))
+}

@@ -41,8 +41,8 @@ import (
 	"github.com/AthenZ/athenz/libs/go/sia/http"
 	"github.com/AthenZ/athenz/libs/go/sia/options"
 	"github.com/AthenZ/athenz/libs/go/sia/otel"
-	"github.com/AthenZ/athenz/libs/go/sia/sds"
 	"github.com/AthenZ/athenz/libs/go/sia/pki/key"
+	"github.com/AthenZ/athenz/libs/go/sia/sds"
 	"github.com/AthenZ/athenz/libs/go/sia/ssh/hostkey"
 	"github.com/AthenZ/athenz/libs/go/sia/util"
 	"github.com/ardielle/ardielle-go/rdl"
@@ -432,21 +432,21 @@ func registerSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 
 func setUpAttestationRequest(opts *sc.Options, service, ztsUrl string) *provider.AttestationRequest {
 	return &provider.AttestationRequest{
-		MetaEndPoint:                    opts.MetaEndPoint,
-		Domain:                          opts.Domain,
-		Service:                         service,
-		ZTSUrl:                          ztsUrl,
-		Account:                         opts.Account,
-		Region:                          opts.Region,
-		OmitDomain:                      opts.OmitDomain,
-		UseRegionalSTS:                  opts.UseRegionalSTS,
-		EC2Document:                     opts.EC2Document,
-		EC2Signature:                    opts.EC2Signature,
-		RolePath:                        opts.RolePath,
-		UseWebIdentityToken:             opts.UseWebIdentityToken,
-		WebIdentityAudience:             opts.WebIdentityAudience,
-		WebIdentitySigningAlgorithm:     opts.WebIdentitySigningAlgorithm,
-		WebIdentityDurationSeconds:      opts.WebIdentityDurationSeconds,
+		MetaEndPoint:                opts.MetaEndPoint,
+		Domain:                      opts.Domain,
+		Service:                     service,
+		ZTSUrl:                      ztsUrl,
+		Account:                     opts.Account,
+		Region:                      opts.Region,
+		OmitDomain:                  opts.OmitDomain,
+		UseRegionalSTS:              opts.UseRegionalSTS,
+		EC2Document:                 opts.EC2Document,
+		EC2Signature:                opts.EC2Signature,
+		RolePath:                    opts.RolePath,
+		UseWebIdentityToken:         opts.UseWebIdentityToken,
+		WebIdentityAudience:         opts.WebIdentityAudience,
+		WebIdentitySigningAlgorithm: opts.WebIdentitySigningAlgorithm,
+		WebIdentityDurationSeconds:  opts.WebIdentityDurationSeconds,
 	}
 }
 
@@ -456,12 +456,43 @@ func refreshService(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 	return err
 }
 
+// rolesShareServiceKey returns true if role certificates are issued with
+// the given service's private key (generate_role_key is false)
+func rolesShareServiceKey(svcName string, opts *sc.Options) bool {
+	if opts.GenerateRoleKey {
+		return false
+	}
+	for _, role := range opts.Roles {
+		if role.Service == svcName {
+			return true
+		}
+	}
+	return false
+}
+
+// serviceKeyType returns the key type to request when refreshing the service
+// key. If role certificates share the service key, replacing it would leave the
+// existing role certificates paired with the wrong private key, so just like
+// rotate_key, key type changes are not applied and the existing key is kept.
+func serviceKeyType(svc sc.Service, keyFile string, opts *sc.Options) key.Type {
+	if svc.KeyType == "" || !rolesShareServiceKey(svc.Name, opts) {
+		return svc.KeyType
+	}
+	if privateKey, err := util.PrivateKeyFromFile(keyFile); err == nil {
+		if existingType, _ := key.TypeOf(privateKey); existingType != svc.KeyType {
+			log.Printf("Cannot change key type of %s from %q to %q since role certificates share the service key, set generate_role_key to true or register a new instance\n",
+				keyFile, existingType, svc.KeyType)
+		}
+	}
+	return ""
+}
+
 func refreshSvc(svc sc.Service, ztsUrl string, opts *sc.Options) error {
 
 	keyFile := util.GetSvcKeyFileName(opts.KeyDir, svc.KeyFilename, opts.Domain, svc.Name)
 	certFile := util.GetSvcCertFileName(opts.CertDir, svc.CertFilename, opts.Domain, svc.Name)
 
-	privateKey, newKey, err := util.PrivateKeyWithType(keyFile, opts.RotateKey, svc.KeyType)
+	privateKey, newKey, err := util.PrivateKeyWithType(keyFile, opts.RotateKey, serviceKeyType(svc, keyFile, opts))
 	if err != nil {
 		log.Printf("Unable to read private key from %s, err: %v\n", keyFile, err)
 		return err

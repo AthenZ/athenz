@@ -396,7 +396,7 @@ public final class X509CaCertificateGenerator {
             try {
                 return signature.sign();
             } catch (Exception ex) {
-                throw new CrypkiException("Unable to sign CA certificate: " + ex.getMessage(), ex);
+                throw new CrypkiException("Unable to sign certificate: " + ex.getMessage(), ex);
             }
         }
     }
