@@ -22,8 +22,10 @@ import com.yahoo.athenz.crypki.x509.X509CaConfig;
 
 import java.io.PrintStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.PrivateKey;
 import java.security.Provider;
@@ -220,8 +222,11 @@ public final class AwsCloudHsmGenCaCert {
 
     static void writeCertificate(Path path, String pem, PrintStream err) {
         try {
-            boolean created = !Files.exists(path);
-            Files.writeString(path, pem);
+            boolean created = !Files.exists(path, LinkOption.NOFOLLOW_LINKS);
+            // the default output path is in /tmp so never follow a symbolic link
+            // that might point at an unrelated file
+            Files.writeString(path, pem, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             if (created && path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
                 Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r--r--"));
             }

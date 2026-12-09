@@ -203,6 +203,21 @@ public class AwsCloudHsmGenCaCertTest {
     }
 
     @Test
+    public void testSymbolicLinkOutputIsNotFollowed() throws Exception {
+        hsmKey(keyPair("EC"));
+        Path target = dir.resolve("unrelated.txt");
+        Files.writeString(target, "unrelated data");
+        Path outFile = dir.resolve("ca-link.pem");
+        Files.createSymbolicLink(outFile, target);
+        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 0, err());
+        assertTrue(err().contains("new CA cert generated, but unable to write to file"));
+        assertNotNull(Crypto.loadX509Certificate(out()));
+        // the symlink target was not truncated or replaced
+        assertEquals(Files.readString(target), "unrelated data");
+        assertTrue(Files.isSymbolicLink(outFile));
+    }
+
+    @Test
     public void testWriteFailureStillPrintsCertificate() throws Exception {
         hsmKey(keyPair("EC"));
         Path outFile = dir.resolve("missing-dir").resolve("ca.pem");

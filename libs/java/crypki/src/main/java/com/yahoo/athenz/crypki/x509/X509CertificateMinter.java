@@ -84,7 +84,7 @@ public class X509CertificateMinter {
 
     public X509Certificate signCertificate(PrivateKey privateKey, X509Certificate caCertificate,
             X509SignRequest request) {
-        return signCertificate(contentSigner(privateKey), caCertificate, request);
+        return signCertificate(contentSigner(privateKey, null, caCertificate), caCertificate, request);
     }
 
     public X509Certificate signCertificate(ContentSigner contentSigner, X509Certificate caCertificate,

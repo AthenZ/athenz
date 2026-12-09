@@ -172,6 +172,63 @@ public class MlDsaMinterTest {
         };
     }
 
+    /** HSM style private key that only reports the generic ML-DSA algorithm name. */
+    static final class GenericMlDsaPrivateKey implements java.security.PrivateKey {
+        final java.security.PrivateKey delegate;
+        GenericMlDsaPrivateKey(java.security.PrivateKey delegate) { this.delegate = delegate; }
+        public String getAlgorithm() { return "ML-DSA"; }
+        public String getFormat() { return null; }
+        public byte[] getEncoded() { return null; }
+    }
+
+    /** Generic ML-DSA signature that signs with the key wrapped by GenericMlDsaPrivateKey. */
+    public static final class GenericMlDsaSignatureSpi extends java.security.SignatureSpi {
+        private final java.security.Signature signature;
+        public GenericMlDsaSignatureSpi() throws Exception {
+            signature = java.security.Signature.getInstance("ML-DSA", BC);
+        }
+        protected void engineInitVerify(PublicKey publicKey) throws java.security.InvalidKeyException {
+            signature.initVerify(publicKey);
+        }
+        protected void engineInitSign(java.security.PrivateKey privateKey) throws java.security.InvalidKeyException {
+            if (!(privateKey instanceof GenericMlDsaPrivateKey)) {
+                throw new java.security.InvalidKeyException("unsupported key");
+            }
+            signature.initSign(((GenericMlDsaPrivateKey) privateKey).delegate);
+        }
+        protected void engineUpdate(byte b) throws java.security.SignatureException { signature.update(b); }
+        protected void engineUpdate(byte[] b, int off, int len) throws java.security.SignatureException {
+            signature.update(b, off, len);
+        }
+        protected byte[] engineSign() throws java.security.SignatureException { return signature.sign(); }
+        protected boolean engineVerify(byte[] sig) throws java.security.SignatureException {
+            return signature.verify(sig);
+        }
+        @Deprecated
+        protected void engineSetParameter(String param, Object value) { }
+        @Deprecated
+        protected Object engineGetParameter(String param) { return null; }
+    }
+
+    @Test
+    public void testSignCertificateWithGenericMlDsaKeyUsesCaParameterSet() throws Exception {
+        Provider generic = new Provider("GenericMlDsaHsm", "1.0", "generic ML-DSA key") {
+        };
+        generic.put("Signature.ML-DSA", GenericMlDsaSignatureSpi.class.getName());
+        Security.addProvider(generic);
+        try {
+            SigningKey ca = mlDsaCa("ML-DSA-87", null);
+            X509Certificate cert = new X509CertificateMinter(3600).signCertificate(
+                    new GenericMlDsaPrivateKey(ca.getPrivateKey()), ca.getCaCertificate(),
+                    X509SignRequest.builder().csrPem(mlDsaCsr("ML-DSA-87")).validitySeconds(60).build());
+            cert.verify(ca.getCaCertificate().getPublicKey(), BC);
+            // the parameter set comes from the CA certificate: ML-DSA-87
+            assertEquals(cert.getSigAlgOID(), "2.16.840.1.101.3.4.3.19");
+        } finally {
+            Security.removeProvider("GenericMlDsaHsm");
+        }
+    }
+
     @Test
     public void testMlDsaLeafSigningWithGenericOnlyProvider() throws Exception {
         // provider that only exposes the generic ML-DSA signature, as some HSM providers do
