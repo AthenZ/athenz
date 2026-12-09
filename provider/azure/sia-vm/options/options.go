@@ -191,14 +191,17 @@ func NewOptions(bytes []byte, identityDocument *attestation.IdentityDocument, si
 	sanDnsWildcard := false
 	sanDnsHostname := false
 	fileDirectUpdate := false
-	keyType := key.Default
+	// an unspecified key type stays empty so that refresh keeps the existing key
+	var keyType key.Type
 	x509SignerKey := ""
 	if config != nil {
 		sanDnsWildcard = config.SanDnsWildcard
 		sanDnsHostname = config.SanDnsHostname
 		fileDirectUpdate = config.FileDirectUpdate
-		if keyType, err = key.ParseType(config.KeyType); err != nil {
-			return nil, err
+		if config.KeyType != "" {
+			if keyType, err = key.ParseType(config.KeyType); err != nil {
+				return nil, err
+			}
 		}
 		x509SignerKey = config.X509SignerKey
 	}

@@ -411,7 +411,8 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 	sdsUdsUid := 0
 	generateRoleKey := false
 	rotateKey := false
-	keyType := key.Default
+	// an unspecified key type stays empty so that refresh keeps the existing key
+	var keyType key.Type
 	x509SignerKey := ""
 	expiryTime := 0
 	refreshInterval := 24 * 60
@@ -527,8 +528,10 @@ func setOptions(config *sc.Config, account *sc.ConfigAccount, profileConfig *sc.
 		generateRoleKey = config.GenerateRoleKey
 		rotateKey = config.RotateKey
 		var err error
-		if keyType, err = key.ParseType(config.KeyType); err != nil {
-			return nil, err
+		if config.KeyType != "" {
+			if keyType, err = key.ParseType(config.KeyType); err != nil {
+				return nil, err
+			}
 		}
 		x509SignerKey = config.X509SignerKey
 		if len(account.Roles) != 0 && generateRoleKey == false && rotateKey == true {

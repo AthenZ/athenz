@@ -1108,14 +1108,14 @@ func TestOptionsDefaultKeyType(t *testing.T) {
 	require.Nilf(t, err, "error should not be thrown, error: %v", err)
 	opts, e := setOptions(cfg, cfgAccount, nil, "/tmp", "1.0.0")
 	require.Nilf(t, e, "error should not be thrown, error: %v", e)
-	assert.Equal(t, key.RSA, opts.KeyType)
+	assert.Equal(t, key.Type(""), opts.KeyType)
 	assert.Equal(t, "", opts.X509SignerKey)
 	for _, svc := range opts.Services {
-		assert.Equal(t, key.RSA, svc.KeyType)
+		assert.Equal(t, key.Type(""), svc.KeyType)
 		assert.Equal(t, "", svc.X509SignerKey)
 	}
 	for _, role := range opts.Roles {
-		assert.Equal(t, key.RSA, role.KeyType)
+		assert.Equal(t, key.Type(""), role.KeyType)
 		assert.Equal(t, "", role.X509SignerKey)
 	}
 }

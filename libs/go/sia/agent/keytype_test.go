@@ -140,6 +140,29 @@ func TestRefreshInstanceKeyTypeChange(test *testing.T) {
 	assert.Equal(test, string(before), string(after))
 }
 
+func TestRefreshInstanceUnspecifiedKeyTypeKeepsKey(test *testing.T) {
+	opts, certFile := refreshServiceCertSetup(test)
+	require.NotNil(test, opts)
+	keyFile := filepath.Join(opts.KeyDir, "athenz.hockey.key.pem")
+	opts.BackupDir = filepath.Join(opts.KeyDir, "backup")
+
+	// replace the service key with a stronger key than the default
+	for _, existingType := range []key.Type{key.RSA3072, key.RSA4096, key.EC384} {
+		privateKey, err := util.GeneratePrivateKey(existingType)
+		require.NoError(test, err)
+		require.NoError(test, os.RemoveAll(keyFile))
+		require.NoError(test, os.WriteFile(keyFile, []byte(util.PrivatePem(privateKey)), 0400))
+
+		opts.Services[0].KeyType = ""
+		err = RefreshInstance("http://127.0.0.1:5084/zts/v1", opts)
+		require.NoError(test, err)
+
+		// no key type was requested so the existing key is not downgraded
+		assert.Equal(test, existingType, keyFileType(test, keyFile))
+		certPublicKeyMatches(test, certFile, keyFile)
+	}
+}
+
 func TestRoleCertificateRequestKeyType(test *testing.T) {
 	opts, _ := refreshServiceCertSetup(test)
 	require.NotNil(test, opts)

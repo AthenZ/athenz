@@ -323,7 +323,7 @@ func TestOptionsWithKeyTypeConfig(t *testing.T) {
 	// default key type without a config file
 	opts, e = NewOptions([]byte{}, &identityDocument, "/tmp", "1.0.0", "", "", ztsAzureDomains, "US", "azure.provider")
 	require.Nilf(t, e, "error should be empty, error: %v", e)
-	assert.Equal(t, key.RSA, opts.Services[0].KeyType)
+	assert.Equal(t, key.Type(""), opts.Services[0].KeyType)
 
 	// invalid global and service key types
 	for _, invalid := range []string{
