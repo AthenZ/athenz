@@ -57,6 +57,27 @@ public class X509RoleCertRequestTest {
     }
 
     @Test
+    public void testX509RoleCertRequestCommonNameExceedingRfc5280Limit() throws IOException {
+        // the subject CN is 65 characters long, exceeding the RFC 5280 ub-common-name
+        // limit of 64. X509RoleCertRequest derives the requested domain and role by
+        // splitting the CSR Subject CN on ":role.", so role certificate issuance for
+        // long structured role names depends on ZTS continuing to accept a CN above
+        // the RFC 5280 bound
+        Path path = Paths.get("src/test/resources/role_long_cn.csr");
+        String csr = new String(Files.readAllBytes(path));
+
+        X509RoleCertRequest certReq = new X509RoleCertRequest(csr, spiffeUriManager, certificateDataValidator);
+        assertNotNull(certReq);
+
+        final String expectedCn = "athenz.prod.platform.monetization:role.prebid-auction-close-admin";
+        assertEquals(expectedCn.length(), 65);
+        assertEquals(certReq.getCommonName(), expectedCn);
+        assertEquals(certReq.getReqRoleDomain(), "athenz.prod.platform.monetization");
+        assertEquals(certReq.getReqRoleName(), "prebid-auction-close-admin");
+        assertTrue(certReq.validate("sports.api", null, null, Collections.singleton("Athenz"), false, false));
+    }
+
+    @Test
     public void testValidateSpiffeRoleCert() throws IOException {
 
         Path path = Paths.get("src/test/resources/spiffe_role.csr");
