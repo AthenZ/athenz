@@ -15,7 +15,7 @@
 //
 
 // Package key generates, encodes and parses the private keys used by SIA
-// for X.509 service and role certificates: RSA, EC (P-256) and ML-DSA.
+// for X.509 service and role certificates: RSA (2048, 3072, 4096), EC (P-256, P-384, P-521) and ML-DSA.
 package key
 
 import (
@@ -35,16 +35,23 @@ import (
 type Type string
 
 const (
-	RSA     Type = "rsa"
-	EC      Type = "ec"
+	RSA2048 Type = "rsa-2048"
+	RSA3072 Type = "rsa-3072"
+	RSA4096 Type = "rsa-4096"
+	EC256   Type = "ec-p256"
+	EC384   Type = "ec-p384"
+	EC521   Type = "ec-p521"
 	MLDSA44 Type = "ml-dsa-44"
 	MLDSA65 Type = "ml-dsa-65"
 	MLDSA87 Type = "ml-dsa-87"
 
+	// RSA is an alias for the default RSA key size (2048 bits)
+	RSA = RSA2048
+	// EC is an alias for the default EC curve (P-256)
+	EC = EC256
+
 	// Default key type if none is configured
 	Default = RSA
-
-	rsaKeyBits = 2048
 
 	pemTypeRSA   = "RSA PRIVATE KEY"
 	pemTypeEC    = "EC PRIVATE KEY"
@@ -53,15 +60,24 @@ const (
 
 // ParseType converts the configured key type value into a Type.
 // An empty value returns the default RSA type. The value is case-insensitive.
-// "ml-dsa" is an alias for ml-dsa-65 and "ecdsa" is an alias for ec.
+// "rsa" is an alias for rsa-2048, "ec" and "ecdsa" are aliases for ec-p256
+// and "ml-dsa" is an alias for ml-dsa-65.
 func ParseType(value string) (Type, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "":
 		return Default, nil
-	case "rsa":
-		return RSA, nil
-	case "ec", "ecdsa":
-		return EC, nil
+	case "rsa", "rsa-2048", "rsa2048":
+		return RSA2048, nil
+	case "rsa-3072", "rsa3072":
+		return RSA3072, nil
+	case "rsa-4096", "rsa4096":
+		return RSA4096, nil
+	case "ec", "ecdsa", "ec-p256", "ec-256", "p256":
+		return EC256, nil
+	case "ec-p384", "ec-384", "p384":
+		return EC384, nil
+	case "ec-p521", "ec-521", "p521":
+		return EC521, nil
 	case "ml-dsa", "ml-dsa-65", "mldsa65":
 		return MLDSA65, nil
 	case "ml-dsa-44", "mldsa44":
@@ -69,13 +85,47 @@ func ParseType(value string) (Type, error) {
 	case "ml-dsa-87", "mldsa87":
 		return MLDSA87, nil
 	default:
-		return "", fmt.Errorf("unsupported key type: %q (supported: rsa, ec, ml-dsa, ml-dsa-44, ml-dsa-65, ml-dsa-87)", value)
+		return "", fmt.Errorf("unsupported key type: %q (supported: rsa, rsa-2048, rsa-3072, rsa-4096, ec, ec-p256, ec-p384, ec-p521, ml-dsa, ml-dsa-44, ml-dsa-65, ml-dsa-87)", value)
 	}
+}
+
+// IsRSA returns true if the key type is one of the RSA key sizes
+func (t Type) IsRSA() bool {
+	return t == RSA2048 || t == RSA3072 || t == RSA4096
+}
+
+// IsEC returns true if the key type is one of the EC curves
+func (t Type) IsEC() bool {
+	return t == EC256 || t == EC384 || t == EC521
 }
 
 // IsMLDSA returns true if the key type is one of the ML-DSA parameter sets
 func (t Type) IsMLDSA() bool {
 	return t == MLDSA44 || t == MLDSA65 || t == MLDSA87
+}
+
+func (t Type) rsaBits() (int, bool) {
+	switch t {
+	case RSA2048:
+		return 2048, true
+	case RSA3072:
+		return 3072, true
+	case RSA4096:
+		return 4096, true
+	}
+	return 0, false
+}
+
+func (t Type) curve() (elliptic.Curve, bool) {
+	switch t {
+	case EC256:
+		return elliptic.P256(), true
+	case EC384:
+		return elliptic.P384(), true
+	case EC521:
+		return elliptic.P521(), true
+	}
+	return nil, false
 }
 
 func (t Type) mldsaParameters() (mldsa.Parameters, bool) {
@@ -92,11 +142,14 @@ func (t Type) mldsaParameters() (mldsa.Parameters, bool) {
 
 // Generate creates a new private key of the given type
 func Generate(t Type) (crypto.Signer, error) {
-	switch t {
-	case "", RSA:
-		return rsa.GenerateKey(rand.Reader, rsaKeyBits)
-	case EC:
-		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if t == "" {
+		t = Default
+	}
+	if bits, ok := t.rsaBits(); ok {
+		return rsa.GenerateKey(rand.Reader, bits)
+	}
+	if curve, ok := t.curve(); ok {
+		return ecdsa.GenerateKey(curve, rand.Reader)
 	}
 	if params, ok := t.mldsaParameters(); ok {
 		return mldsa.GenerateKey(params)
@@ -108,9 +161,23 @@ func Generate(t Type) (crypto.Signer, error) {
 func TypeOf(key crypto.Signer) (Type, error) {
 	switch k := key.(type) {
 	case *rsa.PrivateKey:
-		return RSA, nil
+		switch k.N.BitLen() {
+		case 2048:
+			return RSA2048, nil
+		case 3072:
+			return RSA3072, nil
+		case 4096:
+			return RSA4096, nil
+		}
 	case *ecdsa.PrivateKey:
-		return EC, nil
+		switch k.Curve {
+		case elliptic.P256():
+			return EC256, nil
+		case elliptic.P384():
+			return EC384, nil
+		case elliptic.P521():
+			return EC521, nil
+		}
 	case *mldsa.PrivateKey:
 		switch k.PublicKey().Parameters().String() {
 		case mldsa.MLDSA44().String():
@@ -125,13 +192,27 @@ func TypeOf(key crypto.Signer) (Type, error) {
 }
 
 // SignatureAlgorithm returns the x.509 signature algorithm to use
-// for the CSR. For ML-DSA it returns UnknownSignatureAlgorithm which
-// lets crypto/x509 pick the algorithm that matches the key parameters
+// for the CSR. The hash size follows the key strength: SHA-256 for
+// RSA-2048 and P-256, SHA-384 for RSA-3072 and P-384, and SHA-512 for
+// RSA-4096 and P-521. For ML-DSA it returns UnknownSignatureAlgorithm
+// which lets crypto/x509 pick the algorithm that matches the key parameters
 func SignatureAlgorithm(key crypto.Signer) x509.SignatureAlgorithm {
-	switch key.(type) {
+	switch k := key.(type) {
 	case *rsa.PrivateKey:
+		switch {
+		case k.N.BitLen() >= 4096:
+			return x509.SHA512WithRSA
+		case k.N.BitLen() >= 3072:
+			return x509.SHA384WithRSA
+		}
 		return x509.SHA256WithRSA
 	case *ecdsa.PrivateKey:
+		switch k.Curve {
+		case elliptic.P521():
+			return x509.ECDSAWithSHA512
+		case elliptic.P384():
+			return x509.ECDSAWithSHA384
+		}
 		return x509.ECDSAWithSHA256
 	}
 	return x509.UnknownSignatureAlgorithm
