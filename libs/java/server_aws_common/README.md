@@ -14,10 +14,10 @@ object that has the same label.
 
 The flags and behavior are the same as in Go, except that the host name and
 IP addresses are never included in the certificate SAN, so there are no
-`-skip-hostname` / `-skip-ips` flags. If `-out` already
-holds a certificate that is valid now, that certificate is printed and the
-file is not replaced. Otherwise a new certificate is written to `-out` and
-printed to stdout. Diagnostics go to stderr.
+`-skip-hostname` / `-skip-ips` flags. The `-out`
+path must not already exist, otherwise the tool fails without contacting the
+HSM. A new certificate is always generated, written to `-out` and printed to
+stdout. Diagnostics go to stderr.
 
 ```
 java -cp "athenz-server-aws-common.jar:<dependencies>:/opt/cloudhsm/java/cloudhsm-jce-<version>.jar" \

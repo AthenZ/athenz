@@ -20,8 +20,6 @@ import com.amazonaws.cloudhsm.jce.provider.KeyStoreWithAttributes;
 import com.amazonaws.cloudhsm.jce.provider.StubKeyStoreSpi;
 import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.crypki.CrypkiException;
-import com.yahoo.athenz.crypki.x509.X509CaCertificateGenerator;
-import com.yahoo.athenz.crypki.x509.X509CaConfig;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.asn1.x509.KeyUsage;
@@ -45,11 +43,9 @@ import java.security.Provider;
 import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
-import java.time.Instant;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNotEquals;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
@@ -132,7 +128,7 @@ public class AwsCloudHsmGenCaCertTest {
     }
 
     @Test
-    public void testGenerateMlDsaCaThenReuse() throws Exception {
+    public void testGenerateMlDsaCaThenExistingPathFails() throws Exception {
         KeyPair kp = keyPair("ML-DSA-65");
         hsmKey(kp);
         Path outFile = dir.resolve("ca.pem");
@@ -141,7 +137,6 @@ public class AwsCloudHsmGenCaCertTest {
         String pem = out().trim();
         assertEquals(Files.readString(outFile).trim(), pem);
         assertEquals(PosixFilePermissions.toString(Files.getPosixFilePermissions(outFile)), "rw-r--r--");
-        assertTrue(err().contains("unable to read file " + outFile));
         assertTrue(err().contains("new x509 CA cert written to " + outFile));
 
         X509Certificate cert = Crypto.loadX509Certificate(pem);
@@ -155,17 +150,11 @@ public class AwsCloudHsmGenCaCertTest {
         assertEquals(cert.getPublicKey().getEncoded(), kp.getPublic().getEncoded());
         assertTrue(hsm.loggedIn);
 
-        // second run returns the existing certificate unchanged
-        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 0, err());
-        assertEquals(out().trim(), pem);
-        assertFalse(err().contains("written"));
-        assertFalse(err().contains("warning"));
-
-        // a valid certificate for a different key is still returned, with a warning
-        hsmKey(keyPair("ML-DSA-65"));
-        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 0, err());
-        assertEquals(out().trim(), pem);
-        assertTrue(err().contains("does not match the public key of athenz-mldsa-ca"));
+        // second run fails because the output path exists and leaves it untouched
+        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 1);
+        assertTrue(err().contains("already exists"));
+        assertEquals(out(), "");
+        assertEquals(Files.readString(outFile).trim(), pem);
     }
 
     @Test
@@ -179,42 +168,21 @@ public class AwsCloudHsmGenCaCertTest {
     }
 
     @Test
-    public void testRegeneratesUnparseableAndExpiredCertificates() throws Exception {
-        KeyPair kp = keyPair("EC");
-        hsmKey(kp);
+    public void testExistingPathsAreNeverReplaced() throws Exception {
+        hsmKey(keyPair("EC"));
         Path outFile = dir.resolve("ca.pem");
         Files.writeString(outFile, "not a certificate");
-        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 0, err());
-        assertTrue(err().contains("unable to parse x509 certificate in " + outFile));
-        String first = out().trim();
-        assertEquals(Files.readString(outFile).trim(), first);
+        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 1);
+        assertTrue(err().contains("already exists"));
+        assertEquals(Files.readString(outFile), "not a certificate");
 
-        Files.writeString(outFile, "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n");
-        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 0, err());
-        assertTrue(err().contains("unable to parse x509 certificate"));
-
-        String expired = X509CaCertificateGenerator.generate(new X509CaConfig().setValidityPeriod(60),
-                kp.getPrivate(), null, kp.getPublic(), null,
-                Instant.now().minusSeconds(7200), null);
-        Files.writeString(outFile, expired);
-        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 0, err());
-        assertTrue(err().contains("invalid x509 CA certificate"));
-        assertNotEquals(out().trim(), expired.trim());
-    }
-
-    @Test
-    public void testSymbolicLinkOutputIsNotFollowed() throws Exception {
-        hsmKey(keyPair("EC"));
+        // symbolic links (even dangling) count as existing and are not followed
         Path target = dir.resolve("unrelated.txt");
-        Files.writeString(target, "unrelated data");
-        Path outFile = dir.resolve("ca-link.pem");
-        Files.createSymbolicLink(outFile, target);
-        assertEquals(run("-config", defaultConfig().toString(), "-out", outFile.toString()), 0, err());
-        assertTrue(err().contains("new CA cert generated, but unable to write to file"));
-        assertNotNull(Crypto.loadX509Certificate(out()));
-        // the symlink target was not truncated or replaced
-        assertEquals(Files.readString(target), "unrelated data");
-        assertTrue(Files.isSymbolicLink(outFile));
+        Path link = dir.resolve("ca-link.pem");
+        Files.createSymbolicLink(link, target);
+        assertEquals(run("-config", defaultConfig().toString(), "-out", link.toString()), 1);
+        assertTrue(err().contains("already exists"));
+        assertFalse(Files.exists(target));
     }
 
     @Test
@@ -314,12 +282,5 @@ public class AwsCloudHsmGenCaCertTest {
         // removed Go flags are rejected
         assertEquals(run("-skip-hostname"), 2);
         assertTrue(err().startsWith("flag provided but not defined: -skip-hostname"));
-    }
-
-    @Test
-    public void testExistingCertificateHelpers() throws Exception {
-        PrintStream err = new PrintStream(stderr, true, StandardCharsets.UTF_8);
-        assertNull(AwsCloudHsmGenCaCert.existingCertificate(dir.resolve("none"), Instant.now(), err));
-        assertTrue(err().contains("unable to read file"));
     }
 }

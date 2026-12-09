@@ -15,7 +15,6 @@
  */
 package io.athenz.server.aws.common.cert.impl;
 
-import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.crypki.CrypkiException;
 import com.yahoo.athenz.crypki.x509.X509CaCertificateGenerator;
 import com.yahoo.athenz.crypki.x509.X509CaConfig;
@@ -30,7 +29,6 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.PublicKey;
-import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.util.Arrays;
 
@@ -46,8 +44,9 @@ import java.util.Arrays;
  *     -config ca.json [-out /tmp/509_ca.crt] [-uri URI]
  * </pre>
  *
- * As in Go, a valid certificate already at {@code -out} is printed rather
- * than replaced; otherwise a new one is written there and printed.
+ * The {@code -out} path must not already exist (the tool fails before
+ * contacting the HSM otherwise); a new certificate is always generated,
+ * written there and printed.
  */
 public final class AwsCloudHsmGenCaCert {
 
@@ -173,61 +172,28 @@ public final class AwsCloudHsmGenCaCert {
             throw new CrypkiException("no CA cert configuration file specified");
         }
         final String caOutPath = options.out.isEmpty() ? DEFAULT_CA_OUT_PATH : options.out;
+        final Path outPath = Paths.get(caOutPath);
+        // never replace anything: the output path must not exist (a dangling
+        // symbolic link counts as existing)
+        if (Files.exists(outPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new CrypkiException("output path " + caOutPath + " already exists; remove it to generate a new CA cert");
+        }
         final X509CaConfig config = X509CaConfig.load(Paths.get(options.config));
 
         final HsmKey hsmKey = loadHsmKey(config.getKeyLabel(), config.getUserPinPath());
 
-        final Path outPath = Paths.get(caOutPath);
-        final Instant now = Instant.now();
-        X509Certificate existing = existingCertificate(outPath, now, err);
-        if (existing != null) {
-            if (!Arrays.equals(existing.getPublicKey().getEncoded(), hsmKey.publicKey.getEncoded())) {
-                err.println("warning: existing CA cert " + caOutPath + " does not match the public key of "
-                        + config.getKeyLabel() + "; remove it to generate a new one");
-            }
-            return Crypto.convertToPEMFormat(existing).trim();
-        }
-
         final String pem = X509CaCertificateGenerator.generate(config, hsmKey.privateKey, hsmKey.provider,
-                hsmKey.publicKey, options.uri, now, err::println);
+                hsmKey.publicKey, options.uri, Instant.now(), err::println);
         writeCertificate(outPath, pem, err);
         return pem.trim();
     }
 
-    static X509Certificate existingCertificate(Path path, Instant now, PrintStream err) {
-        final String pem;
-        try {
-            pem = Files.readString(path);
-        } catch (Exception ex) {
-            err.println("unable to read file " + path + ": " + ex.getMessage());
-            return null;
-        }
-        X509Certificate cert;
-        try {
-            cert = Crypto.loadX509Certificate(pem);
-        } catch (Exception ex) {
-            cert = null;
-        }
-        if (cert == null) {
-            err.println("unable to parse x509 certificate in " + path);
-            return null;
-        }
-        String reason = X509CaCertificateGenerator.invalidReason(cert, now);
-        if (reason != null) {
-            err.println(reason);
-            return null;
-        }
-        return cert;
-    }
-
     static void writeCertificate(Path path, String pem, PrintStream err) {
         try {
-            boolean created = !Files.exists(path, LinkOption.NOFOLLOW_LINKS);
-            // the default output path is in /tmp so never follow a symbolic link
-            // that might point at an unrelated file
-            Files.writeString(path, pem, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
-                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-            if (created && path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            // CREATE_NEW fails if the path exists and never follows a symbolic
+            // link, as the default output path is in /tmp
+            Files.writeString(path, pem, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            if (path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
                 Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r--r--"));
             }
             err.println("new x509 CA cert written to " + path);
