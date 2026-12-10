@@ -1791,10 +1791,11 @@ public class ZTSImpl implements ZTSHandler {
 
             // combine protectedHeader . payload and sign the result
 
+            final String digestAlgorithm = privateKey.getDigestAlgorithm();
             byte[] signature = Crypto.sign(Bytes.concat(encodedProtectedHeader, PERIOD, encodedPolicyData),
-                    privateKey.getKey(), Crypto.SHA256);
-            if (signatureP1363Format && Crypto.ES256.equals(privateKey.getAlgorithm())) {
-                signature = Crypto.convertSignatureFromDERToP1363Format(signature, Crypto.SHA256);
+                    privateKey.getKey(), digestAlgorithm);
+            if (signatureP1363Format && Crypto.isECDSAJwsAlgorithm(privateKey.getAlgorithm())) {
+                signature = Crypto.convertSignatureFromDERToP1363Format(signature, digestAlgorithm);
             }
             final byte[] encodedSignature = encoder.encode(signature);
 

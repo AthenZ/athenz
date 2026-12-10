@@ -110,14 +110,20 @@ public class Crypto {
     public static final String RSA = "RSA";
     public static final String RSA_SHA1 = "SHA1withRSA";
     public static final String RSA_SHA256 = "SHA256withRSA";
+    public static final String RSA_SHA384 = "SHA384withRSA";
+    public static final String RSA_SHA512 = "SHA512withRSA";
     public static final String EC = "EC";
     public static final String ECDSA = "ECDSA";
     public static final String ECDSA_SHA1 = "SHA1withECDSA";
     public static final String ECDSA_SHA256 = "SHA256withECDSA";
+    public static final String ECDSA_SHA384 = "SHA384withECDSA";
+    public static final String ECDSA_SHA512 = "SHA512withECDSA";
 
     public static final String ML_DSA = "ML-DSA";
 
     public static final String ES256 = "ES256";
+    public static final String ES384 = "ES384";
+    public static final String ES512 = "ES512";
     public static final String RS256 = "RS256";
 
     public static final String SHA1 = "SHA1";
@@ -253,6 +259,35 @@ public class Crypto {
         return keyAlgorithm != null && keyAlgorithm.toUpperCase().startsWith(ML_DSA);
     }
 
+    static String getDigestSignatureAlgorithm(final String digestAlgorithm, final String sha1Algorithm,
+            final String sha256Algorithm, final String sha384Algorithm, final String sha512Algorithm) {
+        if (digestAlgorithm == null) {
+            return null;
+        }
+        switch (digestAlgorithm) {
+            case SHA1:
+                return sha1Algorithm;
+            case SHA256:
+                return sha256Algorithm;
+            case SHA384:
+                return sha384Algorithm;
+            case SHA512:
+                return sha512Algorithm;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Check if the given JWS algorithm is one of the ECDSA algorithms
+     * (ES256, ES384 or ES512) whose signatures must be in P1363 format.
+     * @param jwsAlgorithm JWS algorithm name
+     * @return true if the algorithm is an ECDSA JWS algorithm
+     */
+    public static boolean isECDSAJwsAlgorithm(final String jwsAlgorithm) {
+        return ES256.equals(jwsAlgorithm) || ES384.equals(jwsAlgorithm) || ES512.equals(jwsAlgorithm);
+    }
+
     static String getSignatureAlgorithm(String keyAlgorithm) throws NoSuchAlgorithmException {
         return getSignatureAlgorithm(keyAlgorithm, SHA256);
     }
@@ -269,19 +304,13 @@ public class Crypto {
         }
         switch (keyAlgorithm) {
             case RSA:
-                if (SHA256.equals(digestAlgorithm)) {
-                    signatureAlgorithm = RSA_SHA256;
-                } else if (SHA1.equals(digestAlgorithm)) {
-                    signatureAlgorithm = RSA_SHA1;
-                }
+                signatureAlgorithm = getDigestSignatureAlgorithm(digestAlgorithm,
+                        RSA_SHA1, RSA_SHA256, RSA_SHA384, RSA_SHA512);
                 break;
             case ECDSA:
             case EC:
-                if (SHA256.equals(digestAlgorithm)) {
-                    signatureAlgorithm = ECDSA_SHA256;
-                } else if (SHA1.equals(digestAlgorithm)) {
-                    signatureAlgorithm = ECDSA_SHA1;
-                }
+                signatureAlgorithm = getDigestSignatureAlgorithm(digestAlgorithm,
+                        ECDSA_SHA1, ECDSA_SHA256, ECDSA_SHA384, ECDSA_SHA512);
                 break;
         }
 

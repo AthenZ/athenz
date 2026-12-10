@@ -457,6 +457,96 @@ public class CryptoTest {
     }
 
     @Test
+    public void testGetSignatureAlgorithmSHA384SHA512() throws NoSuchAlgorithmException {
+        assertEquals(Crypto.getSignatureAlgorithm("RSA", "SHA384"), "SHA384withRSA");
+        assertEquals(Crypto.getSignatureAlgorithm("RSA", "SHA512"), "SHA512withRSA");
+        assertEquals(Crypto.getSignatureAlgorithm("ECDSA", "SHA384"), "SHA384withECDSA");
+        assertEquals(Crypto.getSignatureAlgorithm("ECDSA", "SHA512"), "SHA512withECDSA");
+        assertEquals(Crypto.getSignatureAlgorithm("EC", "SHA1"), "SHA1withECDSA");
+        assertEquals(Crypto.getSignatureAlgorithm("EC", "SHA256"), "SHA256withECDSA");
+        assertEquals(Crypto.getSignatureAlgorithm("EC", "SHA384"), "SHA384withECDSA");
+        assertEquals(Crypto.getSignatureAlgorithm("EC", "SHA512"), "SHA512withECDSA");
+    }
+
+    @Test
+    public void testGetSignatureAlgorithmNullDigest() {
+        try {
+            Crypto.getSignatureAlgorithm("RSA", null);
+            fail();
+        } catch (NoSuchAlgorithmException ignored) {
+        }
+        try {
+            Crypto.getSignatureAlgorithm("EC", null);
+            fail();
+        } catch (NoSuchAlgorithmException ignored) {
+        }
+    }
+
+    @Test
+    public void testIsECDSAJwsAlgorithm() {
+        assertTrue(Crypto.isECDSAJwsAlgorithm("ES256"));
+        assertTrue(Crypto.isECDSAJwsAlgorithm("ES384"));
+        assertTrue(Crypto.isECDSAJwsAlgorithm("ES512"));
+        assertFalse(Crypto.isECDSAJwsAlgorithm("RS256"));
+        assertFalse(Crypto.isECDSAJwsAlgorithm("es384"));
+        assertFalse(Crypto.isECDSAJwsAlgorithm(null));
+    }
+
+    @DataProvider(name = "jwsKeyAlgorithms")
+    public static Object[][] jwsKeyAlgorithms() {
+        return new Object[][] {
+                { "EC", "secp256r1", "ES256" },
+                { "EC", "secp384r1", "ES384" },
+                { "EC", "secp521r1", "ES512" },
+                { "RSA", "3072", "RS384" },
+                { "RSA", "4096", "RS512" },
+                { "RSA", "3072", "RS256" },
+        };
+    }
+
+    @Test(dataProvider = "jwsKeyAlgorithms")
+    public void testValidateJWSDocumentAlgorithms(final String keyType, final String keyParam,
+            final String algorithm) throws Exception {
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(keyType);
+        if ("EC".equals(keyType)) {
+            generator.initialize(new ECGenParameterSpec(keyParam));
+        } else {
+            generator.initialize(Integer.parseInt(keyParam));
+        }
+        KeyPair keyPair = generator.generateKeyPair();
+        Function<String, PublicKey> keyGetter = kid -> "kid-1".equals(kid) ? keyPair.getPublic() : null;
+
+        final Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        final String protectedHeader = "{\"kid\":\"kid-1\",\"alg\":\"" + algorithm + "\"}";
+        final byte[] encodedHeader = encoder.encode(protectedHeader.getBytes(StandardCharsets.UTF_8));
+        final byte[] encodedPayload = encoder.encode("{\"domainName\":\"athenz\"}".getBytes(StandardCharsets.UTF_8));
+        final byte[] signedData = Bytes.concat(encodedHeader, PERIOD, encodedPayload);
+
+        final String digest = Crypto.getDigestAlgorithm(algorithm);
+        final byte[] signature = Crypto.sign(signedData, keyPair.getPrivate(), digest);
+        assertTrue(Crypto.validateJWSDocument(new String(encodedHeader), new String(encodedPayload),
+                new String(encoder.encode(signature)), keyGetter));
+
+        // signing with sha-256 must not validate against a header with a stronger digest
+
+        if (!Crypto.SHA256.equals(digest)) {
+            final byte[] sha256Signature = Crypto.sign(signedData, keyPair.getPrivate(), Crypto.SHA256);
+            assertFalse(Crypto.validateJWSDocument(new String(encodedHeader), new String(encodedPayload),
+                    new String(encoder.encode(sha256Signature)), keyGetter));
+        }
+
+        // ec signatures must survive the der -> p1363 -> der round trip
+
+        if (Crypto.isECDSAJwsAlgorithm(algorithm)) {
+            final byte[] p1363 = Crypto.convertSignatureFromDERToP1363Format(signature, digest);
+            assertEquals(p1363.length, 2 * Crypto.getSignatureExpectedSize(digest));
+            final byte[] der = Crypto.convertSignatureFromP1363ToDERFormat(p1363, digest);
+            assertTrue(Crypto.verify(signedData, keyPair.getPublic(), der, digest));
+        }
+    }
+
+    @Test
     public void testGetSignatureAlgorithmUnknown() {
 
         try {

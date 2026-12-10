@@ -17,18 +17,28 @@ package com.yahoo.athenz.auth.token;
 
 import com.nimbusds.jose.*;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import com.nimbusds.jose.proc.JWSVerificationKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
 import com.nimbusds.jwt.SignedJWT;
 import com.nimbusds.jwt.proc.ConfigurableJWTProcessor;
+import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import com.yahoo.athenz.auth.KeyStore;
+import com.yahoo.athenz.auth.ServerPrivateKey;
 import com.yahoo.athenz.auth.token.jwts.JwtsHelper;
 import com.yahoo.athenz.auth.token.jwts.JwtsSigningKeyResolver;
 import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.auth.util.CryptoException;
 import org.mockito.Mockito;
 import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import javax.net.ssl.SSLContext;
@@ -37,11 +47,15 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.text.ParseException;
 import java.time.Instant;
 import java.util.*;
@@ -468,6 +482,80 @@ public class AccessTokenTest {
 
         AccessToken checkToken = new AccessToken(accessJws, Crypto.loadPublicKey(ecPublicKey));
         validateAccessToken(checkToken, now);
+    }
+
+    @DataProvider(name = "serverSigningKeys")
+    public static Object[][] serverSigningKeys() {
+        return new Object[][] {
+                { "EC", "secp384r1", true, "ES384" },
+                { "EC", "secp521r1", true, "ES512" },
+                { "RSA", "3072", true, "RS256" },
+                { "RSA", "3072", false, "RS384" },
+                { "RSA", "4096", false, "RS512" },
+        };
+    }
+
+    @Test(dataProvider = "serverSigningKeys")
+    public void testAccessTokenServerSigningKeys(final String keyType, final String keyParam,
+            boolean rsaUseRS256, final String algorithm) throws Exception {
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(keyType);
+        if ("EC".equals(keyType)) {
+            generator.initialize(new ECGenParameterSpec(keyParam));
+        } else {
+            generator.initialize(Integer.parseInt(keyParam));
+        }
+        KeyPair keyPair = generator.generateKeyPair();
+
+        System.setProperty(ServerPrivateKey.PROP_RSA_USE_RS256, Boolean.toString(rsaUseRS256));
+        ServerPrivateKey serverKey;
+        try {
+            serverKey = new ServerPrivateKey(keyPair.getPrivate(), "key-1");
+        } finally {
+            System.clearProperty(ServerPrivateKey.PROP_RSA_USE_RS256);
+        }
+        assertEquals(serverKey.getAlgorithm(), algorithm);
+
+        long now = System.currentTimeMillis() / 1000;
+        String accessJws = createAccessToken(now).getSignedToken(serverKey.getKey(), serverKey.getId(),
+                serverKey.getAlgorithm());
+        assertNotNull(accessJws);
+        assertEquals(SignedJWT.parse(accessJws).getHeader().getAlgorithm().getName(), algorithm);
+
+        // validate with the public key directly
+
+        validateAccessToken(new AccessToken(accessJws, keyPair.getPublic()), now);
+
+        // validate through a jwks whose alg matches the token
+
+        validateAccessToken(new AccessToken(accessJws, getJwksProcessor(keyPair, algorithm)), now);
+
+        // a jwk that advertises a different alg must not be selected
+
+        final String otherAlgorithm = "EC".equals(keyType) ? "ES256" : ("RS256".equals(algorithm) ? "RS512" : "RS256");
+        try {
+            new AccessToken(accessJws, getJwksProcessor(keyPair, otherAlgorithm));
+            fail();
+        } catch (CryptoException ignored) {
+        }
+    }
+
+    private ConfigurableJWTProcessor<SecurityContext> getJwksProcessor(KeyPair keyPair, final String algorithm) {
+
+        JWK jwk;
+        if (keyPair.getPublic() instanceof ECPublicKey) {
+            ECPublicKey ecPublicKey = (ECPublicKey) keyPair.getPublic();
+            jwk = new ECKey.Builder(Curve.forECParameterSpec(ecPublicKey.getParams()), ecPublicKey)
+                    .keyID("key-1").algorithm(JWSAlgorithm.parse(algorithm)).build();
+        } else {
+            jwk = new RSAKey.Builder((RSAPublicKey) keyPair.getPublic())
+                    .keyID("key-1").algorithm(JWSAlgorithm.parse(algorithm)).build();
+        }
+        ConfigurableJWTProcessor<SecurityContext> jwtProcessor = new DefaultJWTProcessor<>();
+        jwtProcessor.setJWSTypeVerifier(JwtsHelper.JWT_TYPE_VERIFIER);
+        jwtProcessor.setJWSKeySelector(new JWSVerificationKeySelector<>(JwtsHelper.JWS_SUPPORTED_ALGORITHMS,
+                new ImmutableJWKSet<>(new JWKSet(jwk))));
+        return jwtProcessor;
     }
 
     @Test

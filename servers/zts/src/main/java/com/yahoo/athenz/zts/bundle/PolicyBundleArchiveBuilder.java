@@ -170,13 +170,14 @@ public class PolicyBundleArchiveBuilder {
         final String signingInput = encoder.encodeToString(jsonMapper.writeValueAsBytes(header)) + "."
                 + encoder.encodeToString(jsonMapper.writeValueAsBytes(payload));
 
+        final String digestAlgorithm = signingKey.getDigestAlgorithm();
         byte[] signature = Crypto.sign(signingInput.getBytes(StandardCharsets.UTF_8),
-                signingKey.getKey(), Crypto.SHA256);
+                signingKey.getKey(), digestAlgorithm);
 
         // JWS signatures for EC keys must be in P1363 (R || S) format
 
-        if (Crypto.ES256.equals(signingKey.getAlgorithm())) {
-            signature = Crypto.convertSignatureFromDERToP1363Format(signature, Crypto.SHA256);
+        if (Crypto.isECDSAJwsAlgorithm(signingKey.getAlgorithm())) {
+            signature = Crypto.convertSignatureFromDERToP1363Format(signature, digestAlgorithm);
         }
         final String jwt = signingInput + "." + encoder.encodeToString(signature);
 
