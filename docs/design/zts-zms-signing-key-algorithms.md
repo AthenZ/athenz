@@ -57,7 +57,7 @@ any server signing path. Revision 2 adds:
 | D1a | Why EC differs from RSA | ECDSA works with any digest on any curve, but JOSE (RFC 7518 section 3.4) binds each `ES*` identifier to one curve, and Nimbus and go-jose enforce that. JWS objects must use the matching digest. Proprietary formats, which have no `alg`, keep SHA-256 (D3). |
 | D3 | Proprietary formats (RoleToken, NToken, `DomainSignedPolicyData`, ZMS `SignedDomain`) | Keep SHA-256 for every key type. These formats carry no algorithm identifier and every verifier hardcodes SHA-256. |
 | D4 | Unsupported keys (secp256k1, brainpool, ML-DSA, others) | Fail at `ServerPrivateKey` construction, so ZTS/ZMS refuse to start with a clear error instead of issuing invalid JWS objects. |
-| D5 | EC keys that hide their parameters | Keep `ES256` and log a warning (today's behaviour). |
+| D5 | Keys that hide their parameters (HSM/PKCS#11) | EC: keep `ES256` and log a warning (today's behaviour). RSA: `RS256` in the default mode; when `rsa_use_rs256=false`, fail at construction, because the JWKS derives the RSA `alg` from the public key size and the signer cannot match it without knowing that size. |
 
 ---
 
@@ -163,8 +163,8 @@ static String resolveJwsAlgorithm(final PrivateKey key, boolean rsaUseRS256) {
             return JWSAlgorithm.RS256.getName();
         }
         if (!(key instanceof RSAKey rsaKey)) {
-            LOG.warn("RSA server key does not expose its modulus, using RS256");
-            return JWSAlgorithm.RS256.getName();
+            throw new IllegalArgumentException("RSA server key does not expose its modulus, "
+                    + PROP_RSA_USE_RS256 + " must be set to true");
         }
         return getRsaJwsAlgorithm(rsaKey.getModulus().bitLength());
     }
@@ -186,7 +186,7 @@ static String resolveJwsAlgorithm(final PrivateKey key, boolean rsaUseRS256) {
     throw new IllegalArgumentException("Unsupported server signing key algorithm: " + keyAlgorithm);
 }
 
-// shared with DataStore.getJWK so the published alg always matches the signer
+// shared with DataStore.getJWK so the JWKS knows which keys sign above RS256
 public static String getRsaJwsAlgorithm(int modulusBits) {
     if (modulusBits >= 4096) {
         return JWSAlgorithm.RS512.getName();
@@ -206,6 +206,9 @@ public String getDigestAlgorithm() {
   server reads it when it loads its keys, so changing it needs a restart.
 - The thresholds use `>=`, so odd sizes (for example 2047-bit test keys, or 8192-bit keys)
   map predictably. RSA-2048 is always `RS256`.
+- With `rsa_use_rs256=false`, an RSA key that does not expose its modulus (for example a
+  PKCS#11 key that does not implement `RSAKey`) is rejected rather than silently signing with
+  `RS256`. Those deployments must keep the default mode.
 - `Curve.forECParameterSpec` identifies named curves by their parameters. Field size alone is
   not enough, because secp256k1 is also 256-bit.
 - The constructor signature is unchanged, so every `PrivateKeyStore` (`FilePrivateKeyStore`,
@@ -252,16 +255,30 @@ algorithm (RFC 7515 appendix A.3).
 (P-256 to ES256, P-384 to ES384, P-521 to ES512). Omit `alg` for any other curve; RFC 7517
 section 4.4 makes it optional.
 
-For RSA, `alg` stays `RS256` while `rsa_use_rs256=true`. When it is `false`, `alg` comes from
-`ServerPrivateKey.getRsaJwsAlgorithm(modulus.bitLength())`, the same function the signer uses.
-This is a mapping from the key, so it works even though the JWKS is built from the ZMS public
-key alone.
+For RSA, `alg` stays `RS256` while `rsa_use_rs256=true`. When it is `false`:
+
+- keys below 3072 bits keep `alg: RS256`, since they sign with RS256 in both modes, and
+- keys of 3072 bits or more are published **without** `alg` (`DataStore.getRSAJwsAlgorithm`).
+
+The second rule is deliberate. The JWKS is built from the public keys registered in ZMS, which
+carry no algorithm metadata, so ZTS cannot tell an RSA-3072 key that still has unexpired RS256
+tokens from one that has always signed RS384. Labelling every such key `RS384` would break
+those RS256 tokens, because Nimbus `JWKMatcher.forJWSHeader` only selects JWKs whose `alg`
+equals the token's `alg` **or is unset**. Omitting `alg` lets RS256 and RS384/RS512 tokens
+from the same key validate side by side. Storing a per-key algorithm would need a new field on
+ZMS public key entries; that is out of scope (section 9).
+
+EC coordinates in RFC mode are left-padded to the curve's field width (32, 48 or 66 bytes),
+as RFC 7518 section 6.2.1.2 requires. `Crypto.toIntegerBytes` produces the minimal width, which
+for P-521 is shorter than 66 bytes for about half of all keys (and for about 1 in 128 P-256
+and P-384 keys). Strict consumers such as go-jose reject short coordinates. Non-RFC mode keeps
+the existing encoding.
 
 **Every ZTS in a fleet must use the same `rsa_use_rs256` value.** Each ZTS publishes all keys
 registered on `sys.auth.zts`, not only its own. Suppose ZTS-A has `false` and signs RS384 with a
 3072-bit key, while ZTS-B has `true` and publishes that same key as `alg: RS256`. Clients that
-fetched the JWKS from ZTS-B cannot validate ZTS-A's tokens, because Nimbus drops a JWK whose
-`alg` differs from the token's. RSA-2048 keys are not affected; they are `RS256` either way.
+fetched the JWKS from ZTS-B cannot validate ZTS-A's tokens. RSA-2048 keys are not affected;
+they are `RS256` either way. Section 6.1 describes how to change the value safely.
 
 ### 4.6 ZMS: JWS domain (S4)
 
@@ -376,21 +393,33 @@ Rollback is the reverse of step 5. Keep the old public keys published until step
 
 ### 6.1 Turning `rsa_use_rs256` off
 
-Changing the property changes the `alg` for keys that are already published and in use, so a
-plain flip is not safe. Turn it off as part of an RSA key rotation:
+Once every ZTS runs with `false`, the JWKS publishes RSA-3072/4096 keys without `alg`
+(section 4.5), so old RS256 tokens and new RS384/RS512 tokens from the same key both validate.
+The risk is only **during the rolling restart**: a ZTS that still runs with `true` publishes
+RSA-3072/4096 keys as `alg: RS256`. A client that cached that JWKS rejects RS384/RS512 tokens
+until it refreshes. So the goal is that nobody signs RS384/RS512 until every ZTS publishes
+the new JWKS and client caches have refreshed.
+
+**Case A: the current signing key is below 3072 bits** (the usual case, rotating from RSA-2048):
 
 1. Upgrade validators (step 1 above) and widen allow-lists to include `RS384`/`RS512`.
-2. Set `rsa_use_rs256=false` on **every** ZTS and ZMS together with the new RSA-3072/4096
-   private key and its **new** kid, but do not restart yet.
-3. Publish the new public key on `sys.auth.zts` / `sys.auth.zms`. Rolling-restart all ZTS
-   instances so every JWKS publishes the new kid as `RS384`/`RS512`. Wait for client JWKS
-   caches to refresh.
-4. Switch the signer to the new kid (ZMS first, then ZTS) as in step 5 above.
+2. Publish the new RSA-3072/4096 public key with a **new** kid on `sys.auth.zts` /
+   `sys.auth.zms`.
+3. Set `rsa_use_rs256=false` on every ZTS and ZMS and rolling-restart them, **still signing with
+   the old key**. Its algorithm stays `RS256`, so nothing changes for issued tokens. After the
+   roll every ZTS publishes the new kid without `alg`. Wait for client JWKS caches to refresh.
+4. Switch the signer to the new kid (ZMS first, then ZTS) as in step 5 above. Both kids validate
+   throughout.
 
-Because the old key is RSA-2048 (or the kid is new), its JWKS entry stays `RS256` and tokens
-already issued keep validating during the change. If the existing key is already 3072 bits or
-larger, rotate to a new kid anyway: flipping the property on an in-use key relabels its JWKS
-entry while old `RS256` tokens are still in circulation, and Nimbus would then reject them.
+**Case B: the current signing key is already 3072 bits or larger.** Restarting a server with
+`false` immediately switches that key to RS384/RS512 on that server, while servers not yet
+restarted still publish it as `RS256`. To avoid the window, first rotate to a key whose
+algorithm does not change (an RSA-2048 key, or move JSON web objects to the EC key), then follow
+case A. Otherwise expect validation failures, bounded by the roll duration plus client JWKS
+cache TTLs, for clients that fetched the JWKS from a server that had not been restarted yet.
+
+Turning the property back on follows the same pattern in reverse: switch the signer to a
+key below 3072 bits first, then roll the property change.
 
 ---
 
@@ -416,10 +445,10 @@ openssl genpkey -algorithm ML-DSA-65 -out unit_test_mldsa65_private.pem
 
 | Module | Test | Cases |
 |---|---|---|
-| auth_core | `ServerPrivateKeyTest` | P-256/384/521 to ES256/384/512; RSA 2048/3072/4096 to RS256 with the property unset and `true`; with `false`, RSA 2048/3072/4096 to RS256/RS384/RS512; `getRsaJwsAlgorithm` boundaries (2047, 3071, 3072, 4095, 4096, 8192); EC ignores the property; a mocked RSA key without `RSAKey` returns RS256 when `false`; secp256k1, ML-DSA and an unknown key algorithm throw; a mocked EC key without `ECPrivateKey` returns ES256; `getDigestAlgorithm` for each |
+| auth_core | `ServerPrivateKeyTest` | P-256/384/521 to ES256/384/512; RSA 2048/3072/4096 to RS256 with the property unset and `true`; with `false`, RSA 2048/3072/4096 to RS256/RS384/RS512; `getRsaJwsAlgorithm` boundaries (2047, 3071, 3072, 4095, 4096, 8192); EC ignores the property; an RSA key without `RSAKey` returns RS256 when `true` and throws when `false`; secp256k1, ML-DSA and an unknown key algorithm throw; a mocked EC key without `ECPrivateKey` returns ES256; `getDigestAlgorithm` for each |
 | auth_core | `CryptoTest` | `getSignatureAlgorithm` for {RSA, EC, ECDSA} x {SHA1, SHA256, SHA384, SHA512} and an unknown digest; ML-DSA mapping unchanged; sign/verify round trips; DER/P1363 round trip with 48- and 66-byte components; `validateJWSDocument` with ES384/ES512; `isECDSAJwsAlgorithm` |
-| auth_core | `AccessTokenTest`, `IdTokenTest` | Sign with P-384 and RSA-3072, validate through `JwtsHelper` with a matching JWKS; negative case: a P-384 JWK labelled `ES256` is rejected |
-| ZTS | `DataStoreTest` | `getJWK` for P-256/384/521 (RFC and non-RFC); RSA 2048/3072/4096 `alg` with the property `true` and `false`; `alg` omitted for an unknown curve; `validateJWSDomain` with ES384 and RS384 domains |
+| auth_core | `AccessTokenTest`, `IdTokenTest` | Sign with P-384 and RSA-3072, validate through `JwtsHelper` with a matching JWKS; negative case: a P-384 JWK labelled `ES256` is rejected; an RSA-3072 JWK without `alg` accepts both RS256 and RS384 tokens |
+| ZTS | `DataStoreTest` | `getJWK` for P-256/384/521 (RFC and non-RFC); RSA 2048/3072/4096 `alg` with the property `true` (all RS256) and `false` (RS256, omitted, omitted); serialized P-256/384/521 JWKs have full-width coordinates and parse with Nimbus; `alg` omitted for an unknown curve; `validateJWSDomain` with ES384 and RS384 domains |
 | ZTS | `ZTSImplTest` | Access/ID/JAG/JWT-SVID tokens with P-384, and with RSA-3072 under both property values; `signJwsPolicyData` with P1363 on and off; `getSupportedSigningAlgValues` returns ES384, and RS384 when the property is `false` |
 | ZTS | `PolicyBundleArchiveBuilderTest` | Bundle signature verifies with ES384 and has the correct header `alg` |
 | ZTS | `ExternalPdpTokenProcessorTest` | One P-384 case per issuance path |
@@ -455,6 +484,8 @@ openssl genpkey -algorithm ML-DSA-65 -out unit_test_mldsa65_private.pem
 - **ML-DSA as a JWS/JWT signing key.** This needs registered JOSE algorithm identifiers,
   validator support and JWKS `kty` handling. ML-DSA remains supported for X.509 certificates
   (crypki, `19541b182`).
+- Per-key algorithm metadata on ZMS public key entries, which would let the JWKS label
+  RSA-3072/4096 keys exactly instead of omitting `alg` (section 4.5).
 - A per-key or arbitrary RSA digest setting (for example RS512 with a 3072-bit key). The opt-in
   mode derives the digest from the modulus so the JWKS can publish a matching `alg` from the
   public key alone.

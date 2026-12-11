@@ -540,6 +540,23 @@ public class AccessTokenTest {
         }
     }
 
+    @Test
+    public void testAccessTokenRsaJwkWithoutAlg() throws Exception {
+
+        // a jwk without an alg must accept tokens signed with any rsa algorithm
+        // so RS256 tokens issued before switching to RS384 remain valid
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(3072);
+        KeyPair keyPair = generator.generateKeyPair();
+
+        long now = System.currentTimeMillis() / 1000;
+        for (String algorithm : new String[] { "RS256", "RS384" }) {
+            String accessJws = createAccessToken(now).getSignedToken(keyPair.getPrivate(), "key-1", algorithm);
+            validateAccessToken(new AccessToken(accessJws, getJwksProcessor(keyPair, null)), now);
+        }
+    }
+
     private ConfigurableJWTProcessor<SecurityContext> getJwksProcessor(KeyPair keyPair, final String algorithm) {
 
         JWK jwk;
@@ -549,7 +566,7 @@ public class AccessTokenTest {
                     .keyID("key-1").algorithm(JWSAlgorithm.parse(algorithm)).build();
         } else {
             jwk = new RSAKey.Builder((RSAPublicKey) keyPair.getPublic())
-                    .keyID("key-1").algorithm(JWSAlgorithm.parse(algorithm)).build();
+                    .keyID("key-1").algorithm(algorithm == null ? null : JWSAlgorithm.parse(algorithm)).build();
         }
         ConfigurableJWTProcessor<SecurityContext> jwtProcessor = new DefaultJWTProcessor<>();
         jwtProcessor.setJWSTypeVerifier(JwtsHelper.JWT_TYPE_VERIFIER);

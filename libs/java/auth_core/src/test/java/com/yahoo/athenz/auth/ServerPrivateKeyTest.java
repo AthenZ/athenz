@@ -243,8 +243,14 @@ public class ServerPrivateKeyTest {
     @Test
     public void testServerPrivateKeyRSAWithoutModulus() {
 
-        assertEquals(ServerPrivateKey.resolveJwsAlgorithm(new OpaquePrivateKey("RSA"), false),
+        assertEquals(ServerPrivateKey.resolveJwsAlgorithm(new OpaquePrivateKey("RSA"), true),
                 JWSAlgorithm.RS256.getName());
+        try {
+            ServerPrivateKey.resolveJwsAlgorithm(new OpaquePrivateKey("RSA"), false);
+            fail();
+        } catch (IllegalArgumentException ex) {
+            assertTrue(ex.getMessage().contains(ServerPrivateKey.PROP_RSA_USE_RS256));
+        }
     }
 
     @Test

@@ -45,6 +45,7 @@ import com.yahoo.athenz.zts.cache.DataCacheProvider;
 import com.yahoo.athenz.zts.cache.MemberRole;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -738,8 +739,7 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
                 jwk.setUse("sig");
                 jwk.setKty("RSA");
                 final RSAPublicKey rsaPublicKey = (RSAPublicKey) publicKey;
-                jwk.setAlg(ServerPrivateKey.isRsaUseRS256() ? Crypto.RS256 :
-                        ServerPrivateKey.getRsaJwsAlgorithm(rsaPublicKey.getModulus().bitLength()));
+                jwk.setAlg(getRSAJwsAlgorithm(rsaPublicKey.getModulus().bitLength()));
                 jwk.setN(new String(encoder.encode(Crypto.toIntegerBytes(rsaPublicKey.getModulus(), rfc))));
                 jwk.setE(new String(encoder.encode(Crypto.toIntegerBytes(rsaPublicKey.getPublicExponent(), rfc))));
                 break;
@@ -753,13 +753,49 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
                 final String rfcCurveName = getCurveName(ecSpec, true);
                 jwk.setAlg(getECJwsAlgorithm(rfcCurveName));
                 final ECPoint ecPoint = ecPublicKey.getW();
-                jwk.setX(new String(encoder.encode(Crypto.toIntegerBytes(ecPoint.getAffineX(), rfc))));
-                jwk.setY(new String(encoder.encode(Crypto.toIntegerBytes(ecPoint.getAffineY(), rfc))));
+                final int coordinateSize = (ecPublicKey.getParams().getCurve().getField().getFieldSize() + 7) / 8;
+                jwk.setX(new String(encoder.encode(getECCoordinateBytes(ecPoint.getAffineX(), coordinateSize, rfc))));
+                jwk.setY(new String(encoder.encode(getECCoordinateBytes(ecPoint.getAffineY(), coordinateSize, rfc))));
                 jwk.setCrv(rfc ? rfcCurveName : getCurveName(ecSpec, false));
                 break;
         }
 
         return jwk;
+    }
+
+    /**
+     * Return the JWS algorithm to publish for an RSA key. With the default
+     * RS256 mode every key is RS256. In key size mode keys that would sign
+     * with RS384/RS512 are published without an alg, because the same key
+     * may still have unexpired RS256 tokens issued before the mode change.
+     * @param modulusBits RSA modulus size in bits
+     * @return RS256 or null if the alg must be omitted
+     */
+    String getRSAJwsAlgorithm(int modulusBits) {
+        if (ServerPrivateKey.isRsaUseRS256()) {
+            return Crypto.RS256;
+        }
+        final String algorithm = ServerPrivateKey.getRsaJwsAlgorithm(modulusBits);
+        return Crypto.RS256.equals(algorithm) ? algorithm : null;
+    }
+
+    /**
+     * Return the encoded EC coordinate. RFC 7518 section 6.2.1.2 requires
+     * the coordinate to be the full size of the curve field, so in rfc
+     * mode the value is left padded with zeros to that size.
+     * @param coordinate EC point coordinate
+     * @param size curve field size in bytes
+     * @param rfc true for rfc compliant encoding
+     * @return encoded coordinate bytes
+     */
+    byte[] getECCoordinateBytes(final BigInteger coordinate, int size, boolean rfc) {
+        final byte[] bytes = Crypto.toIntegerBytes(coordinate, rfc);
+        if (!rfc || bytes.length >= size) {
+            return bytes;
+        }
+        final byte[] padded = new byte[size];
+        System.arraycopy(bytes, 0, padded, size - bytes.length, bytes.length);
+        return padded;
     }
 
     /**

@@ -72,9 +72,12 @@ public class ServerPrivateKey {
             if (rsaUseRS256) {
                 return JWSAlgorithm.RS256.getName();
             }
+            // the published jwks derives the algorithm from the public key size
+            // so we cannot pick an algorithm without knowing the key size
+
             if (!(key instanceof RSAKey)) {
-                LOG.warn("RSA server key does not expose its modulus, using RS256");
-                return JWSAlgorithm.RS256.getName();
+                throw new IllegalArgumentException("RSA server key does not expose its modulus, "
+                        + PROP_RSA_USE_RS256 + " must be set to true");
             }
             return getRsaJwsAlgorithm(((RSAKey) key).getModulus().bitLength());
         }

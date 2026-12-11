@@ -4324,15 +4324,62 @@ public class DataStoreTest {
 
         System.setProperty(ServerPrivateKey.PROP_RSA_USE_RS256, "false");
         try {
+            // keys signing with RS384/RS512 are published without an alg so
+            // unexpired RS256 tokens issued with the same key still validate
+
             assertEquals(store.getJWK(rsa2048, "rsa-1", true).getAlg(), "RS256");
-            assertEquals(store.getJWK(rsa3072, "rsa-1", true).getAlg(), "RS384");
+            assertNull(store.getJWK(rsa3072, "rsa-1", true).getAlg());
             com.yahoo.athenz.zts.JWK jwk = store.getJWK(rsa4096, "rsa-1", true);
-            assertEquals(jwk.getAlg(), "RS512");
+            assertNull(jwk.getAlg());
             assertEquals(jwk.getKty(), "RSA");
             assertEquals(Base64.getUrlDecoder().decode(jwk.getN()).length, 512);
         } finally {
             System.clearProperty(ServerPrivateKey.PROP_RSA_USE_RS256);
         }
+    }
+
+    @Test
+    public void testGetJWKECCoordinatePadding() throws Exception {
+        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
+
+        // about half of all P-521 coordinates are shorter than the 66 byte
+        // field size so the minimal encoding would produce short values
+
+        String[][] curves = { { "secp256r1", "32" }, { "secp384r1", "48" }, { "secp521r1", "66" } };
+        for (String[] curve : curves) {
+            final int size = Integer.parseInt(curve[1]);
+            for (int i = 0; i < 16; i++) {
+                final String pemKey = encodePublicKey(generateKeyPair("EC", curve[0]).getPublic());
+                com.yahoo.athenz.zts.JWK jwk = store.getJWK(pemKey, "ec-1", true);
+                assertEquals(Base64.getUrlDecoder().decode(jwk.getX()).length, size, curve[0]);
+                assertEquals(Base64.getUrlDecoder().decode(jwk.getY()).length, size, curve[0]);
+
+                // the serialized jwk must be accepted by a jose library
+
+                com.nimbusds.jose.jwk.ECKey ecKey = com.nimbusds.jose.jwk.ECKey.parse(JSON.string(jwk));
+                assertEquals(ecKey.getX().decode().length, size);
+                assertEquals(ecKey.getY().decode().length, size);
+            }
+        }
+    }
+
+    @Test
+    public void testGetECCoordinateBytes() {
+        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
+
+        byte[] bytes = store.getECCoordinateBytes(BigInteger.ONE, 66, true);
+        assertEquals(bytes.length, 66);
+        assertEquals(bytes[65], 1);
+        assertEquals(bytes[0], 0);
+
+        // non-rfc mode keeps the existing encoding
+
+        assertEquals(store.getECCoordinateBytes(BigInteger.ONE, 66, false), BigInteger.ONE.toByteArray());
+
+        // values already at the full size are not changed
+
+        BigInteger full = BigInteger.ONE.shiftLeft(8 * 32 - 1);
+        assertEquals(store.getECCoordinateBytes(full, 32, true).length, 32);
     }
 
     @Test
