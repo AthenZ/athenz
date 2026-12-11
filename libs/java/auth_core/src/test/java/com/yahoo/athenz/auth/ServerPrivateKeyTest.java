@@ -252,17 +252,4 @@ public class ServerPrivateKeyTest {
             assertTrue(ex.getMessage().contains(ServerPrivateKey.PROP_RSA_USE_RS256));
         }
     }
-
-    @Test
-    public void testGetRsaJwsAlgorithm() {
-
-        assertEquals(ServerPrivateKey.getRsaJwsAlgorithm(512), JWSAlgorithm.RS256.getName());
-        assertEquals(ServerPrivateKey.getRsaJwsAlgorithm(2047), JWSAlgorithm.RS256.getName());
-        assertEquals(ServerPrivateKey.getRsaJwsAlgorithm(2048), JWSAlgorithm.RS256.getName());
-        assertEquals(ServerPrivateKey.getRsaJwsAlgorithm(3071), JWSAlgorithm.RS256.getName());
-        assertEquals(ServerPrivateKey.getRsaJwsAlgorithm(3072), JWSAlgorithm.RS384.getName());
-        assertEquals(ServerPrivateKey.getRsaJwsAlgorithm(4095), JWSAlgorithm.RS384.getName());
-        assertEquals(ServerPrivateKey.getRsaJwsAlgorithm(4096), JWSAlgorithm.RS512.getName());
-        assertEquals(ServerPrivateKey.getRsaJwsAlgorithm(8192), JWSAlgorithm.RS512.getName());
-    }
 }

@@ -4364,36 +4364,6 @@ public class DataStoreTest {
     }
 
     @Test
-    public void testGetECCoordinateBytes() {
-        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
-
-        byte[] bytes = store.getECCoordinateBytes(BigInteger.ONE, 66, true);
-        assertEquals(bytes.length, 66);
-        assertEquals(bytes[65], 1);
-        assertEquals(bytes[0], 0);
-
-        // non-rfc mode keeps the existing encoding
-
-        assertEquals(store.getECCoordinateBytes(BigInteger.ONE, 66, false), BigInteger.ONE.toByteArray());
-
-        // values already at the full size are not changed
-
-        BigInteger full = BigInteger.ONE.shiftLeft(8 * 32 - 1);
-        assertEquals(store.getECCoordinateBytes(full, 32, true).length, 32);
-    }
-
-    @Test
-    public void testGetECJwsAlgorithm() {
-        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
-
-        assertEquals(store.getECJwsAlgorithm("P-256"), "ES256");
-        assertEquals(store.getECJwsAlgorithm("P-384"), "ES384");
-        assertEquals(store.getECJwsAlgorithm("P-521"), "ES512");
-        assertNull(store.getECJwsAlgorithm("secp256k1"));
-        assertNull(store.getECJwsAlgorithm(null));
-    }
-
-    @Test
     public void testGetJWKUnknownCurveOmitsAlg() throws Exception {
         DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
 

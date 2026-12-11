@@ -166,7 +166,7 @@ static String resolveJwsAlgorithm(final PrivateKey key, boolean rsaUseRS256) {
             throw new IllegalArgumentException("RSA server key does not expose its modulus, "
                     + PROP_RSA_USE_RS256 + " must be set to true");
         }
-        return getRsaJwsAlgorithm(rsaKey.getModulus().bitLength());
+        return Crypto.getRSAJwsAlgorithm(rsaKey.getModulus().bitLength());
     }
     if (Crypto.EC.equalsIgnoreCase(keyAlgorithm) || ECDSA.equalsIgnoreCase(keyAlgorithm)) {
         if (!(key instanceof ECPrivateKey ecKey) || ecKey.getParams() == null) {
@@ -184,16 +184,6 @@ static String resolveJwsAlgorithm(final PrivateKey key, boolean rsaUseRS256) {
         throw new IllegalArgumentException("Unsupported EC curve for server signing key: " + curve);
     }
     throw new IllegalArgumentException("Unsupported server signing key algorithm: " + keyAlgorithm);
-}
-
-// shared with DataStore.getJWK so the JWKS knows which keys sign above RS256
-public static String getRsaJwsAlgorithm(int modulusBits) {
-    if (modulusBits >= 4096) {
-        return JWSAlgorithm.RS512.getName();
-    } else if (modulusBits >= 3072) {
-        return JWSAlgorithm.RS384.getName();
-    }
-    return JWSAlgorithm.RS256.getName();
 }
 
 public String getDigestAlgorithm() {
@@ -220,11 +210,21 @@ public String getDigestAlgorithm() {
 
 `libs/java/auth_core/src/main/java/com/yahoo/athenz/auth/util/Crypto.java`
 
-1. Add constants `RSA_SHA384`, `RSA_SHA512`, `ECDSA_SHA384`, `ECDSA_SHA512`, `ES384`, `ES512`.
+1. Add constants `RSA_SHA384`, `RSA_SHA512`, `ECDSA_SHA384`, `ECDSA_SHA512`, `ES384`, `ES512`,
+   `RS384`, `RS512`.
 2. Extend `getSignatureAlgorithm(keyAlgorithm, digestAlgorithm)` (`:260`) with SHA384 and
    SHA512 inside the existing `case RSA` and `case ECDSA/EC` arms. Leave the ML-DSA early
    return (`:262`) before the `switch` unchanged.
 3. Add `public static boolean isECDSAJwsAlgorithm(String alg)` (true for ES256/ES384/ES512).
+4. Add the key and JWK algorithm helpers shared by `ServerPrivateKey` and the ZTS JWKS, so the
+   signer and the published JWKS use one definition. `Crypto` keeps no dependency on
+   `ServerPrivateKey`; the property value is passed in.
+   - `getRSAJwsAlgorithm(int modulusBits)`: RS256 below 3072 bits, RS384 below 4096, else RS512.
+   - `getRSAJwkAlgorithm(int modulusBits, boolean rsaUseRS256)`: the `alg` to publish, or `null`
+     to omit it (section 4.5).
+   - `getECJwsAlgorithm(String rfcCurveName)`: P-256/P-384/P-521 to ES256/ES384/ES512, else `null`.
+   - `getECCoordinateBytes(BigInteger, int size, boolean rfc)`: left-pads RFC-mode coordinates to
+     the curve field width (section 4.5).
 
 `getDigestAlgorithm` (`:190`) and `getSignatureExpectedSize` (`:209`) already handle
 ES384/ES512, so the DER/P1363 conversion needs no change.
@@ -258,7 +258,7 @@ section 4.4 makes it optional.
 For RSA, `alg` stays `RS256` while `rsa_use_rs256=true`. When it is `false`:
 
 - keys below 3072 bits keep `alg: RS256`, since they sign with RS256 in both modes, and
-- keys of 3072 bits or more are published **without** `alg` (`DataStore.getRSAJwsAlgorithm`).
+- keys of 3072 bits or more are published **without** `alg` (`Crypto.getRSAJwkAlgorithm`).
 
 The second rule is deliberate. The JWKS is built from the public keys registered in ZMS, which
 carry no algorithm metadata, so ZTS cannot tell an RSA-3072 key that still has unexpired RS256
@@ -317,7 +317,8 @@ New property, read by both ZTS and ZMS:
   same digest, the same P1363/DER handling and the same JWKS entries. This covers every
   deployment that works today. For RSA this holds because `rsa_use_rs256` defaults to `true`.
 - **Public API is additive.** The `ServerPrivateKey` constructor signature is unchanged.
-  `getDigestAlgorithm()`, `getRsaJwsAlgorithm()`, the new `Crypto` constants and
+  `getDigestAlgorithm()`, the new `Crypto` constants and helpers (`getRSAJwsAlgorithm`,
+  `getRSAJwkAlgorithm`, `getECJwsAlgorithm`, `getECCoordinateBytes`) and
   `isECDSAJwsAlgorithm` are new. `getSignatureAlgorithm` is package-private.
 - **Setting `rsa_use_rs256=false` is an opt-in change, not a code-level break.** It changes the
   `alg` for RSA-3072 and larger keys only, and needs the same validator upgrades as an EC P-384
@@ -378,16 +379,26 @@ The ZTS and ZMS keys cannot be dual-signed, so order matters.
    deployments. Widen third-party validator allow-lists to include the new `alg`.
 2. **Deploy the new ZTS, syncers and ZMS with the existing keys.** No-op for RSA and P-256
    keys. Confirm `/oauth2/keys` is unchanged.
-3. **Publish the new public keys** on `sys.auth.zts` and `sys.auth.zms` with **new key ids**.
-   ZTS loads ZMS keys into `zmsPublicKeyCache` (`DataStore.java:639`). Never reuse a kid across
-   algorithms, because validators cache by kid.
-4. **Wait for propagation.** The ZTS JWK refresh interval plus client JWKS cache TTLs. Confirm
-   the new kid appears in `/oauth2/keys` with the correct `alg`/`crv`.
+3. **Publish the new public keys** with **new key ids** in two places:
+   - **`athenz.conf` on every ZTS** (`ztsPublicKeys` and `zmsPublicKeys`), followed by a rolling
+     restart. ZTS reads this file only at startup (`DataStore.loadAthenzPublicKeys`, called from
+     the constructor). It is the source of `/oauth2/keys` (the OIDC `jwks_uri`) and of the ZMS
+     keys ZTS uses to verify JWS domains (`zmsPublicKeyCache`). Syncers read the ZMS keys from
+     their own configuration and need the same update.
+   - **`sys.auth.zts` / `sys.auth.zms` service public keys**, which feed the Athenz JWK config
+     (refreshed every `athenz.zts.jwk_update_interval_hours`, default 24h) and other consumers
+     that look keys up in ZMS.
+
+   Never reuse a kid across algorithms, because validators cache by kid.
+4. **Wait for propagation.** Confirm the new kid appears in `/oauth2/keys` on every ZTS with the
+   correct `alg`/`crv`, then wait for client JWKS cache TTLs.
 5. **Switch ZMS first**, then confirm the ZTS `domain_validation_failure` metric stays flat.
    **Then switch ZTS** (`athenz.auth.private_key_store.private_ec_key` or `private_rsa_key`
    and its `_id`). Use a rolling restart; both kids validate during the roll.
 6. **Retire the old keys** after the longest-lived artifact signed with them has expired
-   (access/ID token lifetime, RoleToken lifetime, policy file and bundle expiry).
+   (access/ID token lifetime, RoleToken lifetime, policy file and bundle expiry). Remove them
+   from `athenz.conf` (another restart) and from `sys.auth.zts` / `sys.auth.zms`. Retiring an
+   old ZMS key makes ZTS refetch any locally cached domain still signed with it.
 
 Rollback is the reverse of step 5. Keep the old public keys published until step 6.
 
@@ -403,8 +414,8 @@ the new JWKS and client caches have refreshed.
 **Case A: the current signing key is below 3072 bits** (the usual case, rotating from RSA-2048):
 
 1. Upgrade validators (step 1 above) and widen allow-lists to include `RS384`/`RS512`.
-2. Publish the new RSA-3072/4096 public key with a **new** kid on `sys.auth.zts` /
-   `sys.auth.zms`.
+2. Publish the new RSA-3072/4096 public key with a **new** kid in `athenz.conf` on every ZTS
+   and on `sys.auth.zts` / `sys.auth.zms` (step 3 above).
 3. Set `rsa_use_rs256=false` on every ZTS and ZMS and rolling-restart them, **still signing with
    the old key**. Its algorithm stays `RS256`, so nothing changes for issued tokens. After the
    roll every ZTS publishes the new kid without `alg`. Wait for client JWKS caches to refresh.
@@ -445,8 +456,8 @@ openssl genpkey -algorithm ML-DSA-65 -out unit_test_mldsa65_private.pem
 
 | Module | Test | Cases |
 |---|---|---|
-| auth_core | `ServerPrivateKeyTest` | P-256/384/521 to ES256/384/512; RSA 2048/3072/4096 to RS256 with the property unset and `true`; with `false`, RSA 2048/3072/4096 to RS256/RS384/RS512; `getRsaJwsAlgorithm` boundaries (2047, 3071, 3072, 4095, 4096, 8192); EC ignores the property; an RSA key without `RSAKey` returns RS256 when `true` and throws when `false`; secp256k1, ML-DSA and an unknown key algorithm throw; a mocked EC key without `ECPrivateKey` returns ES256; `getDigestAlgorithm` for each |
-| auth_core | `CryptoTest` | `getSignatureAlgorithm` for {RSA, EC, ECDSA} x {SHA1, SHA256, SHA384, SHA512} and an unknown digest; ML-DSA mapping unchanged; sign/verify round trips; DER/P1363 round trip with 48- and 66-byte components; `validateJWSDocument` with ES384/ES512; `isECDSAJwsAlgorithm` |
+| auth_core | `ServerPrivateKeyTest` | P-256/384/521 to ES256/384/512; RSA 2048/3072/4096 to RS256 with the property unset and `true`; with `false`, RSA 2048/3072/4096 to RS256/RS384/RS512; EC ignores the property; an RSA key without `RSAKey` returns RS256 when `true` and throws when `false`; secp256k1, ML-DSA and an unknown key algorithm throw; a mocked EC key without `ECPrivateKey` returns ES256; `getDigestAlgorithm` for each |
+| auth_core | `CryptoTest` | `getSignatureAlgorithm` for {RSA, EC, ECDSA} x {SHA1, SHA256, SHA384, SHA512} and an unknown digest; ML-DSA mapping unchanged; sign/verify round trips; DER/P1363 round trip with 48- and 66-byte components; `validateJWSDocument` with ES384/ES512; `isECDSAJwsAlgorithm`; `getRSAJwsAlgorithm` boundaries (2047, 3071, 3072, 4095, 4096, 8192); `getRSAJwkAlgorithm` in both modes; `getECJwsAlgorithm`; `getECCoordinateBytes` padding |
 | auth_core | `AccessTokenTest`, `IdTokenTest` | Sign with P-384 and RSA-3072, validate through `JwtsHelper` with a matching JWKS; negative case: a P-384 JWK labelled `ES256` is rejected; an RSA-3072 JWK without `alg` accepts both RS256 and RS384 tokens |
 | ZTS | `DataStoreTest` | `getJWK` for P-256/384/521 (RFC and non-RFC); RSA 2048/3072/4096 `alg` with the property `true` (all RS256) and `false` (RS256, omitted, omitted); serialized P-256/384/521 JWKs have full-width coordinates and parse with Nimbus; `alg` omitted for an unknown curve; `validateJWSDomain` with ES384 and RS384 domains |
 | ZTS | `ZTSImplTest` | Access/ID/JAG/JWT-SVID tokens with P-384, and with RSA-3072 under both property values; `signJwsPolicyData` with P1363 on and off; `getSupportedSigningAlgValues` returns ES384, and RS384 when the property is `false` |

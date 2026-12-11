@@ -492,6 +492,61 @@ public class CryptoTest {
         assertFalse(Crypto.isECDSAJwsAlgorithm(null));
     }
 
+    @Test
+    public void testGetRSAJwsAlgorithm() {
+        assertEquals(Crypto.getRSAJwsAlgorithm(512), "RS256");
+        assertEquals(Crypto.getRSAJwsAlgorithm(2047), "RS256");
+        assertEquals(Crypto.getRSAJwsAlgorithm(2048), "RS256");
+        assertEquals(Crypto.getRSAJwsAlgorithm(3071), "RS256");
+        assertEquals(Crypto.getRSAJwsAlgorithm(3072), "RS384");
+        assertEquals(Crypto.getRSAJwsAlgorithm(4095), "RS384");
+        assertEquals(Crypto.getRSAJwsAlgorithm(4096), "RS512");
+        assertEquals(Crypto.getRSAJwsAlgorithm(8192), "RS512");
+    }
+
+    @Test
+    public void testGetRSAJwkAlgorithm() {
+
+        // rs256 mode - every key is published as RS256
+
+        assertEquals(Crypto.getRSAJwkAlgorithm(2048, true), "RS256");
+        assertEquals(Crypto.getRSAJwkAlgorithm(3072, true), "RS256");
+        assertEquals(Crypto.getRSAJwkAlgorithm(4096, true), "RS256");
+
+        // key size mode - keys signing above RS256 are published without an alg
+
+        assertEquals(Crypto.getRSAJwkAlgorithm(2048, false), "RS256");
+        assertNull(Crypto.getRSAJwkAlgorithm(3072, false));
+        assertNull(Crypto.getRSAJwkAlgorithm(4096, false));
+    }
+
+    @Test
+    public void testGetECJwsAlgorithm() {
+        assertEquals(Crypto.getECJwsAlgorithm("P-256"), "ES256");
+        assertEquals(Crypto.getECJwsAlgorithm("P-384"), "ES384");
+        assertEquals(Crypto.getECJwsAlgorithm("P-521"), "ES512");
+        assertNull(Crypto.getECJwsAlgorithm("secp256k1"));
+        assertNull(Crypto.getECJwsAlgorithm(null));
+    }
+
+    @Test
+    public void testGetECCoordinateBytes() {
+
+        byte[] bytes = Crypto.getECCoordinateBytes(BigInteger.ONE, 66, true);
+        assertEquals(bytes.length, 66);
+        assertEquals(bytes[65], 1);
+        assertEquals(bytes[0], 0);
+
+        // non-rfc mode keeps the existing encoding
+
+        assertEquals(Crypto.getECCoordinateBytes(BigInteger.ONE, 66, false), BigInteger.ONE.toByteArray());
+
+        // values already at the full size are not changed
+
+        BigInteger full = BigInteger.ONE.shiftLeft(8 * 32 - 1);
+        assertEquals(Crypto.getECCoordinateBytes(full, 32, true).length, 32);
+    }
+
     @DataProvider(name = "jwsKeyAlgorithms")
     public static Object[][] jwsKeyAlgorithms() {
         return new Object[][] {

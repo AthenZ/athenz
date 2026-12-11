@@ -79,7 +79,7 @@ public class ServerPrivateKey {
                 throw new IllegalArgumentException("RSA server key does not expose its modulus, "
                         + PROP_RSA_USE_RS256 + " must be set to true");
             }
-            return getRsaJwsAlgorithm(((RSAKey) key).getModulus().bitLength());
+            return Crypto.getRSAJwsAlgorithm(((RSAKey) key).getModulus().bitLength());
         }
 
         if (Crypto.EC.equalsIgnoreCase(keyAlgorithm) || ECDSA.equalsIgnoreCase(keyAlgorithm)) {
@@ -104,21 +104,6 @@ public class ServerPrivateKey {
         }
 
         throw new IllegalArgumentException("Unsupported server signing key algorithm: " + keyAlgorithm);
-    }
-
-    /**
-     * Return the JWS algorithm for an RSA key when the algorithm follows the key size.
-     * The JWKS publisher uses the same mapping so the published alg matches the signer.
-     * @param modulusBits RSA modulus size in bits
-     * @return RS512 for 4096 bits or more, RS384 for 3072 bits or more, otherwise RS256
-     */
-    public static String getRsaJwsAlgorithm(int modulusBits) {
-        if (modulusBits >= 4096) {
-            return JWSAlgorithm.RS512.getName();
-        } else if (modulusBits >= 3072) {
-            return JWSAlgorithm.RS384.getName();
-        }
-        return JWSAlgorithm.RS256.getName();
     }
 
     public PrivateKey getKey() {
