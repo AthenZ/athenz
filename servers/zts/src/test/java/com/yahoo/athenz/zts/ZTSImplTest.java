@@ -16,6 +16,7 @@
 package com.yahoo.athenz.zts;
 
 import com.nimbusds.jose.*;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jwt.JWTClaimsSet;
@@ -96,6 +97,7 @@ import org.mockito.MockitoAnnotations;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -110,10 +112,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.text.ParseException;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -13363,6 +13369,89 @@ public class ZTSImplTest {
         // set back our private key setting
         System.setProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY, "src/test/resources/unit_test_zts_private.pem");
         System.clearProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_EC_KEY);
+    }
+
+    @DataProvider(name = "jwsPolicyKeys")
+    public static Object[][] jwsPolicyKeys() {
+        return new Object[][] {
+                { "EC", "secp384r1", true, "ES384" },
+                { "EC", "secp521r1", true, "ES512" },
+                { "RSA", "3072", true, "RS256" },
+                { "RSA", "3072", false, "RS384" },
+                { "RSA", "4096", false, "RS512" },
+        };
+    }
+
+    @Test(dataProvider = "jwsPolicyKeys")
+    public void testSignJWSPolicyDataStrongerKeys(final String keyType, final String keyParam,
+            boolean rsaUseRS256, final String algorithm) throws Exception {
+
+        ChangeLogStore structStore = new ZMSFileChangeLogStore("/tmp/zts_server_unit_tests/zts_root",
+                privateKey, "0");
+        DataStore store = new DataStore(structStore, null, ztsMetric);
+        ZTSImpl ztsImpl = new ZTSImpl(mockCloudStore, store);
+        ZTSImpl.serverHostName = "localhost";
+
+        SignedDomain signedDomain = createSignedDomain("coretech", "weather", "storage", true);
+        store.processSignedDomain(signedDomain, false);
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(keyType);
+        if ("EC".equals(keyType)) {
+            generator.initialize(new ECGenParameterSpec(keyParam));
+        } else {
+            generator.initialize(Integer.parseInt(keyParam));
+        }
+        KeyPair keyPair = generator.generateKeyPair();
+
+        System.setProperty(ServerPrivateKey.PROP_RSA_USE_RS256, Boolean.toString(rsaUseRS256));
+        try {
+            ServerPrivateKey signingKey = new ServerPrivateKey(keyPair.getPrivate(), "key-1");
+            if ("EC".equals(keyType)) {
+                ztsImpl.privateECKey = signingKey;
+                ztsImpl.keyAlgoForJsonWebObjects = ZTSConsts.EC;
+            } else {
+                ztsImpl.privateRSAKey = signingKey;
+                ztsImpl.keyAlgoForJsonWebObjects = ZTSConsts.RSA;
+            }
+        } finally {
+            System.clearProperty(ServerPrivateKey.PROP_RSA_USE_RS256);
+        }
+
+        Principal principal = SimplePrincipal.create("user_domain", "user",
+                "v=U1;d=user_domain;n=user;s=signature", 0, null);
+        ResourceContext context = createResourceContext(principal);
+        Function<String, PublicKey> keyGetter = kid -> "key-1".equals(kid) ? keyPair.getPublic() : null;
+
+        // p1363 format must be accepted by a strict jose validator
+
+        SignedPolicyRequest signedPolicyRequest = new SignedPolicyRequest();
+        signedPolicyRequest.setPolicyVersions(Collections.emptyMap());
+        signedPolicyRequest.setSignatureP1363Format(true);
+
+        Response response = ztsImpl.postSignedPolicyRequest(context, "coretech", signedPolicyRequest, null);
+        assertEquals(response.getStatus(), 200);
+        JWSPolicyData jwsPolicyData = (JWSPolicyData) response.getEntity();
+
+        JWSObject jwsObject = new JWSObject(Base64URL.from(jwsPolicyData.getProtectedHeader()),
+                Base64URL.from(jwsPolicyData.getPayload()), Base64URL.from(jwsPolicyData.getSignature()));
+        assertEquals(jwsObject.getHeader().getAlgorithm().getName(), algorithm);
+        JWSVerifier verifier = "EC".equals(keyType)
+                ? new ECDSAVerifier((ECPublicKey) keyPair.getPublic())
+                : new RSASSAVerifier((RSAPublicKey) keyPair.getPublic());
+        assertTrue(jwsObject.verify(verifier));
+
+        // der format validates through our crypto helper
+
+        signedPolicyRequest.setSignatureP1363Format(false);
+        response = ztsImpl.postSignedPolicyRequest(context, "coretech", signedPolicyRequest, null);
+        assertEquals(response.getStatus(), 200);
+        jwsPolicyData = (JWSPolicyData) response.getEntity();
+        assertTrue(Crypto.validateJWSDocument(jwsPolicyData.getProtectedHeader(), jwsPolicyData.getPayload(),
+                jwsPolicyData.getSignature(), keyGetter));
+
+        // and the advertised signing algorithms include the new algorithm
+
+        assertTrue(ztsImpl.getSupportedSigningAlgValues().contains(algorithm));
     }
 
     @Test

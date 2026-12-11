@@ -8985,10 +8985,11 @@ public class ZMSImpl implements Authorizer, KeyStore, ZMSHandler {
 
             // combine protectedHeader . payload and sign the result
 
+            final String digestAlgorithm = privateKey.getDigestAlgorithm();
             byte[] signature = Crypto.sign(Bytes.concat(encodedProtectedHeader, PERIOD, encodedDomainData),
-                    privateKey.getKey(), Crypto.SHA256);
-            if (signatureP1363Format == Boolean.TRUE && Crypto.ES256.equals(privateKey.getAlgorithm())) {
-                signature = Crypto.convertSignatureFromDERToP1363Format(signature, Crypto.SHA256);
+                    privateKey.getKey(), digestAlgorithm);
+            if (signatureP1363Format == Boolean.TRUE && Crypto.isECDSAJwsAlgorithm(privateKey.getAlgorithm())) {
+                signature = Crypto.convertSignatureFromDERToP1363Format(signature, digestAlgorithm);
             }
             final byte[] encodedSignature = encoder.encode(signature);
 

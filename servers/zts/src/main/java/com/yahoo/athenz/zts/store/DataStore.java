@@ -21,6 +21,7 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.yahoo.athenz.auth.AuthorityConsts;
 import com.yahoo.athenz.auth.KeyStore;
+import com.yahoo.athenz.auth.ServerPrivateKey;
 import com.yahoo.athenz.auth.util.StringUtils;
 import com.yahoo.athenz.common.ServerCommonConsts;
 import com.yahoo.athenz.common.metrics.Metric;
@@ -736,8 +737,9 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
                 jwk.setKid(keyId);
                 jwk.setUse("sig");
                 jwk.setKty("RSA");
-                jwk.setAlg("RS256");
                 final RSAPublicKey rsaPublicKey = (RSAPublicKey) publicKey;
+                jwk.setAlg(Crypto.getRSAJwkAlgorithm(rsaPublicKey.getModulus().bitLength(),
+                        ServerPrivateKey.isRsaUseRS256()));
                 jwk.setN(new String(encoder.encode(Crypto.toIntegerBytes(rsaPublicKey.getModulus(), rfc))));
                 jwk.setE(new String(encoder.encode(Crypto.toIntegerBytes(rsaPublicKey.getPublicExponent(), rfc))));
                 break;
@@ -746,12 +748,15 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
                 jwk.setKid(keyId);
                 jwk.setUse("sig");
                 jwk.setKty("EC");
-                jwk.setAlg("ES256");
                 final ECPublicKey ecPublicKey = (ECPublicKey) publicKey;
+                final org.bouncycastle.jce.spec.ECParameterSpec ecSpec = EC5Util.convertSpec(ecPublicKey.getParams());
+                final String rfcCurveName = getCurveName(ecSpec, true);
+                jwk.setAlg(Crypto.getECJwsAlgorithm(rfcCurveName));
                 final ECPoint ecPoint = ecPublicKey.getW();
-                jwk.setX(new String(encoder.encode(Crypto.toIntegerBytes(ecPoint.getAffineX(), rfc))));
-                jwk.setY(new String(encoder.encode(Crypto.toIntegerBytes(ecPoint.getAffineY(), rfc))));
-                jwk.setCrv(getCurveName(EC5Util.convertSpec(ecPublicKey.getParams()), rfc));
+                final int coordinateSize = (ecPublicKey.getParams().getCurve().getField().getFieldSize() + 7) / 8;
+                jwk.setX(new String(encoder.encode(Crypto.getECCoordinateBytes(ecPoint.getAffineX(), coordinateSize, rfc))));
+                jwk.setY(new String(encoder.encode(Crypto.getECCoordinateBytes(ecPoint.getAffineY(), coordinateSize, rfc))));
+                jwk.setCrv(rfc ? rfcCurveName : getCurveName(ecSpec, false));
                 break;
         }
 

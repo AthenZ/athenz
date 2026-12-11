@@ -22,6 +22,7 @@ import com.google.common.base.Strings;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.JWSVerifier;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.util.Base64URL;
 import com.yahoo.athenz.auth.Authority;
@@ -77,14 +78,20 @@ import java.io.*;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.text.DateFormat;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.yahoo.athenz.common.messaging.DomainChangeMessage.ObjectType.*;
@@ -24204,6 +24211,60 @@ public class ZMSImplTest {
         zmsImpl.privateKey = null;
         assertNull(zmsImpl.signJwsDomain(null, null));
         zmsImpl.privateKey = pkey;
+    }
+
+    @DataProvider(name = "jwsDomainKeys")
+    public static Object[][] jwsDomainKeys() {
+        return new Object[][] {
+                { "EC", "secp384r1", true, "ES384" },
+                { "EC", "secp521r1", true, "ES512" },
+                { "RSA", "3072", true, "RS256" },
+                { "RSA", "3072", false, "RS384" },
+                { "RSA", "4096", false, "RS512" },
+        };
+    }
+
+    @Test(dataProvider = "jwsDomainKeys")
+    public void testSignJwsDomainStrongerKeys(final String keyType, final String keyParam,
+            boolean rsaUseRS256, final String algorithm) throws Exception {
+
+        ZMSImpl zmsImpl = zmsTestInitializer.getZms();
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(keyType);
+        if ("EC".equals(keyType)) {
+            generator.initialize(new ECGenParameterSpec(keyParam));
+        } else {
+            generator.initialize(Integer.parseInt(keyParam));
+        }
+        KeyPair keyPair = generator.generateKeyPair();
+
+        ServerPrivateKey savedKey = zmsImpl.privateKey;
+        System.setProperty(ServerPrivateKey.PROP_RSA_USE_RS256, Boolean.toString(rsaUseRS256));
+        try {
+            zmsImpl.privateKey = new ServerPrivateKey(keyPair.getPrivate(), "key-1");
+            DomainData domainData = new DomainData().setName("jws-stronger-keys");
+
+            // p1363 format must be accepted by a strict jose validator
+
+            JWSDomain jwsDomain = zmsImpl.signJwsDomain(domainData, Boolean.TRUE);
+            JWSObject jwsObject = new JWSObject(Base64URL.from(jwsDomain.getProtectedHeader()),
+                    Base64URL.from(jwsDomain.getPayload()), Base64URL.from(jwsDomain.getSignature()));
+            assertEquals(jwsObject.getHeader().getAlgorithm().getName(), algorithm);
+            JWSVerifier verifier = "EC".equals(keyType)
+                    ? new ECDSAVerifier((ECPublicKey) keyPair.getPublic())
+                    : new RSASSAVerifier((RSAPublicKey) keyPair.getPublic());
+            assertTrue(jwsObject.verify(verifier));
+
+            // der format validates through our crypto helper as done by zts
+
+            jwsDomain = zmsImpl.signJwsDomain(domainData, Boolean.FALSE);
+            Function<String, PublicKey> keyGetter = kid -> "key-1".equals(kid) ? keyPair.getPublic() : null;
+            assertTrue(Crypto.validateJWSDocument(jwsDomain.getProtectedHeader(), jwsDomain.getPayload(),
+                    jwsDomain.getSignature(), keyGetter));
+        } finally {
+            System.clearProperty(ServerPrivateKey.PROP_RSA_USE_RS256);
+            zmsImpl.privateKey = savedKey;
+        }
     }
 
     @Test

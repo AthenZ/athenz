@@ -110,15 +110,23 @@ public class Crypto {
     public static final String RSA = "RSA";
     public static final String RSA_SHA1 = "SHA1withRSA";
     public static final String RSA_SHA256 = "SHA256withRSA";
+    public static final String RSA_SHA384 = "SHA384withRSA";
+    public static final String RSA_SHA512 = "SHA512withRSA";
     public static final String EC = "EC";
     public static final String ECDSA = "ECDSA";
     public static final String ECDSA_SHA1 = "SHA1withECDSA";
     public static final String ECDSA_SHA256 = "SHA256withECDSA";
+    public static final String ECDSA_SHA384 = "SHA384withECDSA";
+    public static final String ECDSA_SHA512 = "SHA512withECDSA";
 
     public static final String ML_DSA = "ML-DSA";
 
     public static final String ES256 = "ES256";
+    public static final String ES384 = "ES384";
+    public static final String ES512 = "ES512";
     public static final String RS256 = "RS256";
+    public static final String RS384 = "RS384";
+    public static final String RS512 = "RS512";
 
     public static final String SHA1 = "SHA1";
     public static final String SHA256 = "SHA256";
@@ -253,6 +261,108 @@ public class Crypto {
         return keyAlgorithm != null && keyAlgorithm.toUpperCase().startsWith(ML_DSA);
     }
 
+    static String getDigestSignatureAlgorithm(final String digestAlgorithm, final String sha1Algorithm,
+            final String sha256Algorithm, final String sha384Algorithm, final String sha512Algorithm) {
+        if (digestAlgorithm == null) {
+            return null;
+        }
+        switch (digestAlgorithm) {
+            case SHA1:
+                return sha1Algorithm;
+            case SHA256:
+                return sha256Algorithm;
+            case SHA384:
+                return sha384Algorithm;
+            case SHA512:
+                return sha512Algorithm;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Check if the given JWS algorithm is one of the ECDSA algorithms
+     * (ES256, ES384 or ES512) whose signatures must be in P1363 format.
+     * @param jwsAlgorithm JWS algorithm name
+     * @return true if the algorithm is an ECDSA JWS algorithm
+     */
+    public static boolean isECDSAJwsAlgorithm(final String jwsAlgorithm) {
+        return ES256.equals(jwsAlgorithm) || ES384.equals(jwsAlgorithm) || ES512.equals(jwsAlgorithm);
+    }
+
+    /**
+     * Return the JWS algorithm for an RSA key when the algorithm follows the key size.
+     * @param modulusBits RSA modulus size in bits
+     * @return RS512 for 4096 bits or more, RS384 for 3072 bits or more, otherwise RS256
+     */
+    public static String getRSAJwsAlgorithm(int modulusBits) {
+        if (modulusBits >= 4096) {
+            return RS512;
+        } else if (modulusBits >= 3072) {
+            return RS384;
+        }
+        return RS256;
+    }
+
+    /**
+     * Return the alg to publish in a JWK for an RSA key. With RS256 mode every
+     * key is RS256. In key size mode keys that would sign with RS384/RS512 are
+     * published without an alg, because the same key may still have unexpired
+     * RS256 tokens issued before the mode change.
+     * @param modulusBits RSA modulus size in bits
+     * @param rsaUseRS256 true if all RSA keys sign with RS256
+     * @return RS256 or null if the alg must be omitted
+     */
+    public static String getRSAJwkAlgorithm(int modulusBits, boolean rsaUseRS256) {
+        if (rsaUseRS256) {
+            return RS256;
+        }
+        final String algorithm = getRSAJwsAlgorithm(modulusBits);
+        return RS256.equals(algorithm) ? algorithm : null;
+    }
+
+    /**
+     * Return the JWS algorithm defined for the given curve in RFC 7518.
+     * @param rfcCurveName RFC curve name (e.g. P-384)
+     * @return JWS algorithm or null if the curve has no defined algorithm
+     */
+    public static String getECJwsAlgorithm(final String rfcCurveName) {
+
+        if (rfcCurveName == null) {
+            return null;
+        }
+
+        switch (rfcCurveName) {
+            case "P-256":
+                return ES256;
+            case "P-384":
+                return ES384;
+            case "P-521":
+                return ES512;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Return the encoded EC coordinate. RFC 7518 section 6.2.1.2 requires
+     * the coordinate to be the full size of the curve field, so in rfc
+     * mode the value is left padded with zeros to that size.
+     * @param coordinate EC point coordinate
+     * @param size curve field size in bytes
+     * @param rfc true for rfc compliant encoding
+     * @return encoded coordinate bytes
+     */
+    public static byte[] getECCoordinateBytes(final BigInteger coordinate, int size, boolean rfc) {
+        final byte[] bytes = toIntegerBytes(coordinate, rfc);
+        if (!rfc || bytes.length >= size) {
+            return bytes;
+        }
+        final byte[] padded = new byte[size];
+        System.arraycopy(bytes, 0, padded, size - bytes.length, bytes.length);
+        return padded;
+    }
+
     static String getSignatureAlgorithm(String keyAlgorithm) throws NoSuchAlgorithmException {
         return getSignatureAlgorithm(keyAlgorithm, SHA256);
     }
@@ -269,19 +379,13 @@ public class Crypto {
         }
         switch (keyAlgorithm) {
             case RSA:
-                if (SHA256.equals(digestAlgorithm)) {
-                    signatureAlgorithm = RSA_SHA256;
-                } else if (SHA1.equals(digestAlgorithm)) {
-                    signatureAlgorithm = RSA_SHA1;
-                }
+                signatureAlgorithm = getDigestSignatureAlgorithm(digestAlgorithm,
+                        RSA_SHA1, RSA_SHA256, RSA_SHA384, RSA_SHA512);
                 break;
             case ECDSA:
             case EC:
-                if (SHA256.equals(digestAlgorithm)) {
-                    signatureAlgorithm = ECDSA_SHA256;
-                } else if (SHA1.equals(digestAlgorithm)) {
-                    signatureAlgorithm = ECDSA_SHA1;
-                }
+                signatureAlgorithm = getDigestSignatureAlgorithm(digestAlgorithm,
+                        ECDSA_SHA1, ECDSA_SHA256, ECDSA_SHA384, ECDSA_SHA512);
                 break;
         }
 

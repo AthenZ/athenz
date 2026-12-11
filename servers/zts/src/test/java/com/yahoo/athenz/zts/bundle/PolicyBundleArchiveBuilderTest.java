@@ -17,12 +17,17 @@ package com.yahoo.athenz.zts.bundle;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.JWSVerifier;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jwt.SignedJWT;
 import com.yahoo.athenz.auth.ServerPrivateKey;
 import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.zms.PolicyBundle;
 import com.yahoo.athenz.zms.PolicyBundleFile;
 import com.yahoo.rdl.Timestamp;
 import org.testng.annotations.BeforeClass;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.io.IOException;
@@ -31,6 +36,8 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.util.*;
 
@@ -222,6 +229,68 @@ public class PolicyBundleArchiveBuilderTest {
         assertTrue(verifyJwt(jwt, rsaKeyPair.getPublic(), "SHA256withRSA"));
         assertTrue(Crypto.verify((parts[0] + "." + parts[1]).getBytes(StandardCharsets.UTF_8),
                 rsaKeyPair.getPublic(), Base64.getUrlDecoder().decode(parts[2]), Crypto.SHA256));
+    }
+
+    @DataProvider(name = "strongerKeys")
+    public static Object[][] strongerKeys() {
+        return new Object[][] {
+                { "EC", "secp384r1", "ES384", 96 },
+                { "EC", "secp521r1", "ES512", 132 },
+                { "RSA", "3072", "RS256", 384 },
+        };
+    }
+
+    @Test(dataProvider = "strongerKeys")
+    public void testBuildSignedStrongerKeys(final String keyType, final String keyParam,
+            final String algorithm, int signatureSize) throws Exception {
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(keyType);
+        if ("EC".equals(keyType)) {
+            generator.initialize(new ECGenParameterSpec(keyParam));
+        } else {
+            generator.initialize(Integer.parseInt(keyParam));
+        }
+        KeyPair keyPair = generator.generateKeyPair();
+
+        PolicyBundleArchiveBuilder builder = new PolicyBundleArchiveBuilder();
+        byte[] archive = builder.build("sports", "api", regoBundle(), null,
+                new ServerPrivateKey(keyPair.getPrivate(), "key-1"));
+        String jwt = json(untar(archive).get(".signatures.json")).get("signatures").get(0).asText();
+
+        // the header alg must match the key and the signature must be
+        // accepted by a strict jose validator
+
+        SignedJWT signedJWT = SignedJWT.parse(jwt);
+        assertEquals(signedJWT.getHeader().getAlgorithm().getName(), algorithm);
+        assertEquals(signedJWT.getSignature().decode().length, signatureSize);
+        JWSVerifier verifier = "EC".equals(keyType)
+                ? new ECDSAVerifier((ECPublicKey) keyPair.getPublic())
+                : new RSASSAVerifier((RSAPublicKey) keyPair.getPublic());
+        assertTrue(signedJWT.verify(verifier));
+    }
+
+    @Test
+    public void testBuildSignedRsaKeySizeAlgorithm() throws Exception {
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(4096);
+        KeyPair keyPair = generator.generateKeyPair();
+
+        System.setProperty(ServerPrivateKey.PROP_RSA_USE_RS256, "false");
+        ServerPrivateKey signingKey;
+        try {
+            signingKey = new ServerPrivateKey(keyPair.getPrivate(), "rsa-4096");
+        } finally {
+            System.clearProperty(ServerPrivateKey.PROP_RSA_USE_RS256);
+        }
+
+        PolicyBundleArchiveBuilder builder = new PolicyBundleArchiveBuilder();
+        byte[] archive = builder.build("sports", "api", regoBundle(), null, signingKey);
+        String jwt = json(untar(archive).get(".signatures.json")).get("signatures").get(0).asText();
+
+        SignedJWT signedJWT = SignedJWT.parse(jwt);
+        assertEquals(signedJWT.getHeader().getAlgorithm().getName(), "RS512");
+        assertTrue(signedJWT.verify(new RSASSAVerifier((RSAPublicKey) keyPair.getPublic())));
     }
 
     @Test

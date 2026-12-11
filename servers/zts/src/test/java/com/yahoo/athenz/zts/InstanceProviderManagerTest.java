@@ -232,8 +232,8 @@ public class InstanceProviderManagerTest {
         SignedDomain signedDomain = createSignedDomainClassEndpoint("sys.auth", "zts", true, true);
         store.processSignedDomain(signedDomain, false);
 
-        PrivateKey privateKey = Mockito.mock(PrivateKey.class);
-        ServerPrivateKey serverPrivateKey = new ServerPrivateKey(privateKey, "0");
+        PrivateKey ecPrivateKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        ServerPrivateKey serverPrivateKey = new ServerPrivateKey(ecPrivateKey, "0");
         InstanceProviderManager provider = new InstanceProviderManager(store, null, null,
                 serverPrivateKey, null, null, null);
         InstanceProvider client = provider.getProvider("sys.auth.zts", new HostnameResolver(){}, null);

@@ -32,13 +32,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.util.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.primitives.Bytes;
 import com.yahoo.athenz.auth.Principal;
+import com.yahoo.athenz.auth.ServerPrivateKey;
 import com.yahoo.athenz.common.metrics.Metric;
 import com.yahoo.athenz.common.server.store.ChangeLogStore;
 import com.yahoo.athenz.common.server.util.ResourceUtils;
@@ -46,6 +50,7 @@ import com.yahoo.athenz.zms.*;
 import com.yahoo.athenz.zts.ResourceException;
 import com.yahoo.athenz.zts.ZTSTestUtils;
 import com.yahoo.rdl.Timestamp;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.jce.spec.ECParameterSpec;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -2772,6 +2777,11 @@ public class DataStoreTest {
     }
 
     private JWSDomain signJwsDomain(DomainData domainData, String keyId) {
+        return signJwsDomain(domainData, keyId, "ES256", pkey);
+    }
+
+    private JWSDomain signJwsDomain(DomainData domainData, String keyId, final String algorithm,
+            PrivateKey privateKey) {
 
         JWSDomain jwsDomain = null;
         try {
@@ -2786,13 +2796,13 @@ public class DataStoreTest {
 
             // generate our protected header - just includes the key id + algorithm
 
-            final String protectedHeader = "{\"kid\":\"" + keyId + "\",\"alg\":\"ES256\"}";
+            final String protectedHeader = "{\"kid\":\"" + keyId + "\",\"alg\":\"" + algorithm + "\"}";
             final byte[] encodedHeader = encoder.encode(protectedHeader.getBytes(StandardCharsets.UTF_8));
 
             // combine protectedHeader . payload and sign the result
 
-            final byte[] signature = encoder.encode(Crypto.sign(
-                    Bytes.concat(encodedHeader, PERIOD, encodedDomain), pkey, Crypto.SHA256));
+            final byte[] signature = encoder.encode(Crypto.sign(Bytes.concat(encodedHeader, PERIOD, encodedDomain),
+                    privateKey, Crypto.getDigestAlgorithm(algorithm)));
 
             // our header contains a single entry with the keyid
 
@@ -4256,6 +4266,137 @@ public class DataStoreTest {
         when(spec.getH()).thenReturn(new BigInteger("100"));
         when(spec.getN()).thenReturn(new BigInteger("100"));
         assertNull(store.getCurveName(spec, false));
+    }
+
+    private static KeyPair generateKeyPair(final String keyType, final String keyParam) throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(keyType);
+        if ("EC".equals(keyType)) {
+            generator.initialize(new ECGenParameterSpec(keyParam));
+        } else {
+            generator.initialize(Integer.parseInt(keyParam));
+        }
+        return generator.generateKeyPair();
+    }
+
+    private static String encodePublicKey(PublicKey publicKey) {
+        return Crypto.ybase64EncodeString(Crypto.convertToPEMFormat(publicKey));
+    }
+
+    @Test
+    public void testGetJWKEllipticCurves() throws Exception {
+        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
+
+        String[][] curves = {
+                { "secp256r1", "P-256", "ES256", "prime256v1" },
+                { "secp384r1", "P-384", "ES384", "secp384r1" },
+                { "secp521r1", "P-521", "ES512", "secp521r1" },
+        };
+        for (String[] curve : curves) {
+            final String pemKey = encodePublicKey(generateKeyPair("EC", curve[0]).getPublic());
+
+            com.yahoo.athenz.zts.JWK jwk = store.getJWK(pemKey, "ec-1", true);
+            assertEquals(jwk.getKty(), "EC");
+            assertEquals(jwk.getCrv(), curve[1]);
+            assertEquals(jwk.getAlg(), curve[2]);
+
+            jwk = store.getJWK(pemKey, "ec-1", false);
+            assertEquals(jwk.getCrv(), curve[3]);
+            assertEquals(jwk.getAlg(), curve[2]);
+        }
+    }
+
+    @Test
+    public void testGetJWKRSAKeySizes() throws Exception {
+        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
+
+        final String rsa2048 = encodePublicKey(generateKeyPair("RSA", "2048").getPublic());
+        final String rsa3072 = encodePublicKey(generateKeyPair("RSA", "3072").getPublic());
+        final String rsa4096 = encodePublicKey(generateKeyPair("RSA", "4096").getPublic());
+
+        // default - all rsa keys are published with RS256
+
+        System.clearProperty(ServerPrivateKey.PROP_RSA_USE_RS256);
+        assertEquals(store.getJWK(rsa2048, "rsa-1", true).getAlg(), "RS256");
+        assertEquals(store.getJWK(rsa3072, "rsa-1", true).getAlg(), "RS256");
+        assertEquals(store.getJWK(rsa4096, "rsa-1", true).getAlg(), "RS256");
+
+        // with the property disabled the alg follows the key size
+
+        System.setProperty(ServerPrivateKey.PROP_RSA_USE_RS256, "false");
+        try {
+            // keys signing with RS384/RS512 are published without an alg so
+            // unexpired RS256 tokens issued with the same key still validate
+
+            assertEquals(store.getJWK(rsa2048, "rsa-1", true).getAlg(), "RS256");
+            assertNull(store.getJWK(rsa3072, "rsa-1", true).getAlg());
+            com.yahoo.athenz.zts.JWK jwk = store.getJWK(rsa4096, "rsa-1", true);
+            assertNull(jwk.getAlg());
+            assertEquals(jwk.getKty(), "RSA");
+            assertEquals(Base64.getUrlDecoder().decode(jwk.getN()).length, 512);
+        } finally {
+            System.clearProperty(ServerPrivateKey.PROP_RSA_USE_RS256);
+        }
+    }
+
+    @Test
+    public void testGetJWKECCoordinatePadding() throws Exception {
+        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
+
+        // about half of all P-521 coordinates are shorter than the 66 byte
+        // field size so the minimal encoding would produce short values
+
+        String[][] curves = { { "secp256r1", "32" }, { "secp384r1", "48" }, { "secp521r1", "66" } };
+        for (String[] curve : curves) {
+            final int size = Integer.parseInt(curve[1]);
+            for (int i = 0; i < 16; i++) {
+                final String pemKey = encodePublicKey(generateKeyPair("EC", curve[0]).getPublic());
+                com.yahoo.athenz.zts.JWK jwk = store.getJWK(pemKey, "ec-1", true);
+                assertEquals(Base64.getUrlDecoder().decode(jwk.getX()).length, size, curve[0]);
+                assertEquals(Base64.getUrlDecoder().decode(jwk.getY()).length, size, curve[0]);
+
+                // the serialized jwk must be accepted by a jose library
+
+                com.nimbusds.jose.jwk.ECKey ecKey = com.nimbusds.jose.jwk.ECKey.parse(JSON.string(jwk));
+                assertEquals(ecKey.getX().decode().length, size);
+                assertEquals(ecKey.getY().decode().length, size);
+            }
+        }
+    }
+
+    @Test
+    public void testGetJWKUnknownCurveOmitsAlg() throws Exception {
+        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", new BouncyCastleProvider());
+        generator.initialize(new ECGenParameterSpec("secp256k1"));
+        final String pemKey = encodePublicKey(generator.generateKeyPair().getPublic());
+
+        com.yahoo.athenz.zts.JWK jwk = store.getJWK(pemKey, "k1", true);
+        assertEquals(jwk.getKty(), "EC");
+        assertEquals(jwk.getCrv(), "secp256k1");
+        assertNull(jwk.getAlg());
+    }
+
+    @Test
+    public void testValidateJWSDomainStrongerDigests() throws Exception {
+        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
+
+        Object[][] keys = {
+                { generateKeyPair("EC", "secp384r1"), "ES384" },
+                { generateKeyPair("EC", "secp521r1"), "ES512" },
+                { generateKeyPair("RSA", "3072"), "RS384" },
+                { generateKeyPair("RSA", "4096"), "RS512" },
+        };
+        for (Object[] entry : keys) {
+            KeyPair keyPair = (KeyPair) entry[0];
+            final String algorithm = (String) entry[1];
+            store.zmsPublicKeyCache.put("zms-" + algorithm, keyPair.getPublic());
+
+            SignedDomain signedDomain = createSignedDomain("coretech", "weather");
+            JWSDomain jwsDomain = signJwsDomain(signedDomain.getDomain(), "zms-" + algorithm,
+                    algorithm, keyPair.getPrivate());
+            assertTrue(store.validateJWSDomain("coretech", jwsDomain), algorithm);
+        }
     }
 
     @Test
