@@ -1,3 +1,22 @@
+Athenz v1.12.54 Release / Dec 11, 2026
+--------------------------------------
+
+#3618 Implement Self-issued `sys.auth.zts` client certificate in ZTS
+#3624 fix: preserve non-ASCII Y-Audit-Ref justification across UI and ZMS
+#3628 Bump terser from 5.15.0 to 5.51.3 in /ui
+#3629 ext pdp review feedback changes
+#3630 improve zms resource access role name lookup sql query
+#3631 zms: use name based assertion id lookup when no action is given
+#3632 docs: fix broken asciinema docs links
+#3633 docs: fix broken Auth0 docs links in IdP guide
+#3634 test(zts): add regression test for role CSR CN exceeding 64 characters
+#3635 add support for ml-dsa keys
+#3636 allow using additional key types for zms and zts server keys
+#3637 update java, go and ui dependency versions
+
+This release includes a required schema update:
+https://github.com/AthenZ/athenz/blob/master/servers/zms/schema/updates/update-20261201.sql
+
 Athenz v1.12.53 Release / Dec 01, 2026
 --------------------------------------
 
