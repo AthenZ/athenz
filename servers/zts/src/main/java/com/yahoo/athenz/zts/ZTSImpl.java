@@ -1382,11 +1382,10 @@ public class ZTSImpl implements ZTSHandler {
             synchronized (updateJWKMutex) {
                 if (isAthenzJwkUpdateRequired()) {
 
-                    // record the zts jwk version before reading the keys so a rebuild
+                    // acknowledge the zts jwk version before reading the keys so a rebuild
                     // that happens while we're updating triggers another update
 
-                    final boolean ztsJwkRebuilt = isZtsJwkRebuiltFromSysAuth();
-                    athenzJwkZtsVersion = dataStore.getZtsJwkVersion();
+                    final boolean ztsJwkRebuilt = acknowledgeZtsJwkVersion();
 
                     final ServiceIdentity ztsService = getServiceIdentity(ctx, ServerCommonConsts.ATHENZ_SYS_DOMAIN,
                             ServerCommonConsts.ZTS_SERVICE);
@@ -1410,6 +1409,13 @@ public class ZTSImpl implements ZTSHandler {
 
     boolean isZtsJwkRebuiltFromSysAuth() {
         return dataStore.isZtsJwkFromSysAuth() && dataStore.getZtsJwkVersion() != athenzJwkZtsVersion;
+    }
+
+    boolean acknowledgeZtsJwkVersion() {
+        final long ztsJwkVersion = dataStore.getZtsJwkVersion();
+        final boolean ztsJwkRebuilt = dataStore.isZtsJwkFromSysAuth() && ztsJwkVersion != athenzJwkZtsVersion;
+        athenzJwkZtsVersion = ztsJwkVersion;
+        return ztsJwkRebuilt;
     }
 
     List<com.yahoo.athenz.zms.PublicKeyEntry> getSigningPublicKeys() {
@@ -1441,12 +1447,16 @@ public class ZTSImpl implements ZTSHandler {
         List<PublicKeyEntry> ztsPublicKeys = ztsService.getPublicKeys();
         List<PublicKeyEntry> zmsPublicKeys = zmsService.getPublicKeys();
 
-        if (ztsPublicKeys == null || zmsPublicKeys == null) {
+        // in sys_auth mode the zts keys come from the data store, which keeps
+        // the last valid keys even if sys.auth.zts has no public keys
+
+        final boolean ztsJwkFromSysAuth = dataStore.isZtsJwkFromSysAuth();
+        if (zmsPublicKeys == null || (!ztsJwkFromSysAuth && ztsPublicKeys == null)) {
             LOGGER.error("ZMS or ZTS public keys are null! cannot build Athenz JWK config file. ZMS: {}, ZTS: {}", zmsPublicKeys, ztsPublicKeys);
             return;
         }
 
-        final List<JWK> ztsJWKList = dataStore.isZtsJwkFromSysAuth() ?
+        final List<JWK> ztsJWKList = ztsJwkFromSysAuth ?
                 dataStore.getZtsJWKList(Boolean.TRUE).getKeys() : getJWKList(ztsPublicKeys);
         final List<JWK> zmsJWKList = getJWKList(zmsPublicKeys);
 

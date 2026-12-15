@@ -2403,15 +2403,7 @@ public class ZTSImplTest {
     @Test
     public void testGetAthenzJWKFromSysAuth() throws InterruptedException {
 
-        System.setProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE, ZTSConsts.ZTS_JWK_SOURCE_SYS_AUTH);
-        DataStore sysAuthStore;
-        try {
-            ChangeLogStore structStore = new MockZMSFileChangeLogStore("/tmp/zts_server_unit_tests/zts_root",
-                    privateKey, "0");
-            sysAuthStore = new DataStore(structStore, cloudStore, ztsMetric);
-        } finally {
-            System.clearProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE);
-        }
+        DataStore sysAuthStore = createSysAuthJwkDataStore();
         ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
         assertFalse(ztsImpl.getSigningPublicKeys().isEmpty());
 
@@ -2464,6 +2456,69 @@ public class ZTSImplTest {
         java.security.PrivateKey unsupportedKey = Mockito.mock(java.security.PrivateKey.class);
         Mockito.when(unsupportedKey.getAlgorithm()).thenReturn("RSA");
         assertNull(ZTSImpl.getSigningPublicKey(new ServerPrivateKey(unsupportedKey, "k2")));
+    }
+
+    private DataStore createSysAuthJwkDataStore() {
+        System.setProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE, ZTSConsts.ZTS_JWK_SOURCE_SYS_AUTH);
+        try {
+            ChangeLogStore structStore = new MockZMSFileChangeLogStore("/tmp/zts_server_unit_tests/zts_root",
+                    privateKey, "0");
+            return new DataStore(structStore, cloudStore, ztsMetric);
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE);
+        }
+    }
+
+    @Test
+    public void testAcknowledgeZtsJwkVersion() {
+        DataStore sysAuthStore = Mockito.spy(createSysAuthJwkDataStore());
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
+
+        // version is read once and the same snapshot is acknowledged
+
+        Mockito.doReturn(7L).when(sysAuthStore).getZtsJwkVersion();
+        assertTrue(ztsImpl.acknowledgeZtsJwkVersion());
+        assertFalse(ztsImpl.isZtsJwkRebuiltFromSysAuth());
+        assertFalse(ztsImpl.acknowledgeZtsJwkVersion());
+
+        // a rebuild after the acknowledgement is detected
+
+        Mockito.doReturn(8L).when(sysAuthStore).getZtsJwkVersion();
+        assertTrue(ztsImpl.isZtsJwkRebuiltFromSysAuth());
+        assertTrue(ztsImpl.acknowledgeZtsJwkVersion());
+
+        // default source never reports a rebuild
+
+        assertFalse(zts.acknowledgeZtsJwkVersion());
+    }
+
+    @Test
+    public void testGetAthenzJWKFromSysAuthNoZtsPublicKeys() {
+        DataStore sysAuthStore = createSysAuthJwkDataStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
+
+        SignedDomain providerDomain = ZTSTestUtils.signedAuthorizedProviderDomain(privateKey);
+        sysAuthStore.processSignedDomain(providerDomain, false);
+        DomainData sysAuthDomain = providerDomain.getDomain();
+        sysAuthDomain.setServices(Stream.of(createServices("sys.auth", "zts"), createServices("sys.auth", "zms"))
+                .flatMap(List::stream).collect(Collectors.toList()));
+        sysAuthDomain.getServices().stream().filter(s -> s.getName().equals("sys.auth.zts"))
+                .forEach(s -> s.setPublicKeys(null));
+        sysAuthStore.processDomainData(sysAuthDomain);
+
+        SimplePrincipal principal = (SimplePrincipal) SimplePrincipal.create("hockey", "kings",
+                "v=S1,d=hockey;n=kings;s=sig", 0, new PrincipalAuthority());
+        ResourceContext context = createResourceContext(principal);
+
+        // the zts keys come from the data store (bootstrap/signing keys)
+
+        AthenzJWKConfig conf = ztsImpl.getAthenzJWKConfig(context);
+        assertNotNull(conf.getModified());
+        assertEquals(conf.getZts().getKeys(), sysAuthStore.getZtsJWKList(Boolean.TRUE).getKeys());
+
+        InstanceIdentity identity = new InstanceIdentity();
+        ztsImpl.fillAthenzJWKConfig(context, true, Timestamp.fromMillis(99), identity);
+        assertEquals(identity.getAthenzJWK(), conf);
     }
 
     @Test
