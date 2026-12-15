@@ -1,0 +1,289 @@
+# ZTS: Signing Key Rotation - Design Document
+
+**Date:** December 2026
+**Status:** PR 1 implemented (this document is merged with it); PR 2 planned
+**Components:** ZTS Server (`ZTSImpl`, `store/DataStore`), `InstanceZTSProvider`, change log stores
+
+Line numbers refer to `master` at `39e970a3e` (Athenz v1.12.54). PR 1 code is referenced by
+class and method name.
+
+---
+
+## 1. Overview
+
+ZTS signs access tokens, ID tokens, role tokens, JWS policy data and policy bundles with its
+server private key(s) (RSA, EC; ML-DSA later). Today the private keys are loaded once at
+startup and the matching public keys are published from the static `ztsPublicKeys` in
+`athenz.conf`, also read once. Rotating a key therefore needs a config change and a restart
+on every ZTS host.
+
+Goal: allow periodic (e.g. daily) rotation of ZTS signing keys with no restart, as an
+opt-in feature. The work is split into two PRs:
+
+| | PR 1 (this PR) | PR 2 (planned) |
+|---|---|---|
+| Scope | **Publish** ZTS public keys from `sys.auth.zts` in ZMS | **Sign** with private keys that can change at runtime |
+| Result | Publishing/retiring a public key is a ZMS-only operation | ZTS picks up a new private key without restart |
+| Opt-in | `athenz.zts.jwk_source=sys_auth` | key provider / reload setting (TBD) |
+
+**Backward compatibility is a hard requirement for both PRs:** a deployment that does not
+opt in must see no behavior change.
+
+## 2. Key lifecycle and key id convention
+
+### 2.1 Key id convention (operator convention)
+
+Rotated keys are published to `sys.auth.zts` with the activation (not-before) time encoded in
+the key id, as `<alg>-<YYYYMMDDhhmm>` in UTC (alg is `rsa`, `ec`, later an ML-DSA name).
+
+- Lowercase `[a-z0-9-]` only. Key ids are lowercased in ZTS caches
+  (`DataStore.generateServiceKeyName`) and appear in role tokens (`k=`), JWT `kid` headers and
+  ZPE key maps.
+- Encode the **activation** time, not the publish time. The publisher picks the lead time;
+  signers only check `now >= nbf`.
+- PR 1 does not parse key ids: it publishes whatever ids are in `sys.auth.zts`. Only the
+  opt-in key provider in PR 2 parses them. Ids that don't match the pattern (e.g. a bootstrap
+  key `0`) are never chosen as rotated keys.
+
+### 2.2 Lifecycle
+
+For a key with activation time T:
+
+| Step | When |
+|---|---|
+| Publish public key to `sys.auth.zts` | ≤ T − max(JWKS lead time, ZPE lead time) (§2.3) |
+| ZTS starts signing with it (PR 2) | T |
+| Remove public key from `sys.auth.zts` | ≥ T_next + longest validity of anything it signed (access/ID/role token max lifetime, signed policy expiry) + client cache TTL |
+
+With daily rotation and multi-day token lifetimes, several keys are published at once.
+
+### 2.3 Propagation lead times
+
+- **JWKS consumers** (`/oauth2/keys`): ZTS domain refresh interval + relying-party JWKS cache.
+  `JwtsSigningKeyResolver` in auth_core refetches at most once per 24h by default
+  (`athenz.auth.millis_between_zts_calls`), so publish ≥ 24h + margin before activation.
+- **ZPE consumers** (role tokens, signed policies): Java ZPE `FilePublicKeyStore` merges
+  1. static `athenz.conf` `ztsPublicKeys` — loaded once at init, never reloaded;
+  2. the SIA-written JWK file `/var/lib/sia/athenz.conf` — re-read on an unknown kid, at most
+     every 30 minutes (`athenz.zpe.millis_between_reload_config`).
+
+  Only source 2 sees rotated keys. Go SIA always requests `athenzJWK` on register/refresh
+  (`libs/go/sia/agent/agent.go:356`) and ZTS fills it in `ZTSImpl.fillAthenzJWKConfig`.
+  Lead time = ZTS domain refresh + SIA refresh interval + 30 minutes + margin.
+- ZPE never removes keys from its map: a retired key stays trusted by a ZPE client until that
+  process restarts. Retirement is not revocation.
+
+## 3. Rotation compatibility matrix
+
+For a deployment that opts in to rotation for everything ZTS signs:
+
+| Signed artifact | Validator / key source | Rotation OK? |
+|---|---|---|
+| Access tokens, ID tokens | `/oauth2/keys` (`JwtsSigningKeyResolver`, external relying parties) | Yes, with PR 1 |
+| ID tokens / JAG validated by ZTS itself | ZTS fetches its own `/oauth2/keys?rfc=true` (`ZTSImpl.java:504`) | Yes, with PR 1 (verify `JwtsHelper` refetch on unknown kid) |
+| Role tokens, signed policies — Java ZPE | `FilePublicKeyStore`: SIA JWK file | Yes, with Go SIA |
+| Signed policies — ZPU | `athenz.conf` + SIA JWK file + `updateZtsJwks` (`utils/zpe-updater/zpu_config.go:202`, `:214`) | Yes |
+| Policy bundles | signed with current key; embedded JWKS; ETag covers the JWKS (`ZTSImpl.java:1981`) | Yes |
+| ntokens ZTS → ZMS (`ZMSFileChangeLogStore`) | ZMS checks `sys.auth.zts` public keys | Only if the startup key stays published (§5.4) |
+| Role tokens, signed policies — Node.js ZPE | static `athenz.conf` `ztsPublicKeys`, read once (`clients/nodejs/zpe/src/PublicKeyStore.js:20`) | **No** — needs JWK-file support |
+| Custom `PublicKeyStore`, clients without SIA | static `athenz.conf` | **No** |
+| `InstanceZTSProvider` | to be verified in PR 2 | Unknown |
+| Domain data | signed by ZMS keys, checked against `athenz.conf` ZMS keys | Out of scope (ZMS key rotation) |
+| X.509 certificates | cert signer, not the ZTS server key | Out of scope |
+
+Deployments with clients in the **No** rows should rotate only the JWT signing key and keep
+role tokens and policies on a stable key (see open question §7.3).
+
+---
+
+## 4. PR 1 — publish ZTS public keys from `sys.auth.zts` (implemented)
+
+### 4.1 Before PR 1
+
+| Item | Location |
+|---|---|
+| `ztsPublicKeys` read once from `athenz.conf`; startup fails if missing | `DataStore` constructor → `loadAthenzPublicKeys()` |
+| `/oauth2/keys` → `dataStore.getZtsJWKList(rfc)` | `ZTSImpl.getJWKList` handler (`ZTSImpl.java:6867`) |
+| `/athenzjwk` (consumed by SIA → ZPE) already built from `sys.auth.zts`, but refreshed only every `athenz.zts.jwk_update_interval_hours` (24h) | `ZTSImpl.validateAthenzJwkIsUpdated`, `updateAthenzJWK` |
+| ZMS public keys verify signed domain data, including `sys.auth` itself | `DataStore.zmsPublicKeyCache` |
+
+### 4.2 Property
+
+```
+athenz.zts.jwk_source=athenz_conf   # default — identical to previous behavior
+athenz.zts.jwk_source=sys_auth
+```
+
+Constants: `ZTSConsts.ZTS_PROP_JWK_SOURCE`, `ZTS_JWK_SOURCE_ATHENZ_CONF`,
+`ZTS_JWK_SOURCE_SYS_AUTH`. Any other value fails ZTS startup (`DataStore.isZtsJwkFromSysAuth(String)`
+throws `IllegalArgumentException`). A `union` (athenz.conf ∪ sys.auth) mode was rejected:
+keys in `athenz.conf` could never be retired. Documented in `servers/zts/conf/zts.properties`.
+
+### 4.3 Behavior in `sys_auth` mode
+
+- **Bootstrap.** `athenz.conf` `ztsPublicKeys` are still required and are what ZTS serves
+  until the `sys.auth` domain is loaded. Once `sys.auth.zts` no longer lists a bootstrap key,
+  it is no longer published (unless it is an active signing key, see guards).
+- **Trigger.** `DataStore.addDomainToCache` calls `updateZtsJwkFromSysAuth(domainData, false)` when
+  the domain is `sys.auth`. Startup loading (local and from ZMS) goes through the same method,
+  so no separate rebuild after `init()` is needed.
+- **No-op on unchanged keys.** The last applied `sys.auth.zts` key set (id → key) is kept; an
+  identical set skips the rebuild unless `force` is set (§4.4).
+- **Version.** Each successful rebuild increments `DataStore.getZtsJwkVersion()`.
+- **Conversion.** `DataStore.buildJwkLists` (shared with ZMS JWK loading) converts each key to
+  rfc and non-rfc JWKs via `getJWK`. Keys that can't be converted are skipped with a WARN
+  naming the kid. `getJWK` supports RSA and EC only.
+- **Swap by reference.** `ztsJWKList` / `ztsJWKListStrictRFC` are `volatile` and replaced with
+  new `JWKList` objects on each rebuild (also in `loadZtsJwk`); the shared instances are never
+  mutated. Each request reads one list, so no paired-generation structure is needed.
+- **`sys.auth` deleted** (`deleteDomainFromCache`): the lists are left as they are.
+- **Logging.** INFO on change with the key ids added and removed (never key material).
+- **`/athenzjwk`.** `ZTSImpl.isAthenzJwkUpdateRequired()` also returns true when
+  `DataStore.getZtsJwkVersion()` differs from the version ZTSImpl last built from
+  (`athenzJwkZtsVersion`), and `updateAthenzJWK` uses `dataStore.getZtsJWKList(TRUE)` for the
+  zts section. SIA therefore gets new keys on its next refresh instead of up to 24h later.
+  - The version is recorded **before** the keys are read, so a rebuild that lands while
+    `/athenzjwk` is being built triggers one more update instead of being lost.
+  - It is recorded even if `updateAthenzJWK` bails out (e.g. `sys.auth.zms` has no keys), so a
+    failure doesn't make every request take `updateJWKMutex`.
+  - In default mode the 24h interval logic and key source are unchanged.
+
+### 4.4 Guards
+
+1. **Never publish an empty list.** If the rebuild yields no valid JWKs (service missing, no
+   keys, all unconvertible), the current lists are kept; ERROR log + metric
+   `zts_jwk_rebuild_rejected`.
+2. **Always publish the actual signing keys.** `ZTSImpl.getSigningPublicKeys()` derives the
+   public key of each of `privateECKey`, `privateRSAKey`, `privateOrigKey` with
+   `Crypto.extractPublicKey` and passes them (id + ybase64 PEM) to
+   `DataStore.setZtsSigningPublicKeys` — before `dataStore.init()`, or after it for an injected
+   `DataStore`. On each rebuild, `DataStore.mergeSigningPublicKeys` adds a signing key that is
+   missing from `sys.auth.zts`, and replaces a `sys.auth.zts` entry that reuses the signing key
+   id with a different key (compared as JWKs, `isSamePublicKey`). ERROR log + metric
+   `zts_jwk_signing_key_mismatch` per affected key. This covers someone deleting the active
+   key in ZMS, publishing a wrong key under its id, and a bootstrap key missing from
+   `athenz.conf`.
+   - Guard 1 is checked on the `sys.auth.zts` keys alone: signing keys never replace the
+     lists by themselves.
+   - `setZtsSigningPublicKeys` forces a rebuild from the cached `sys.auth` domain in `sys_auth`
+     mode, so a later call (injected `DataStore`, or PR 2 after a key swap) takes effect
+     immediately and drops a key ZTS no longer signs with.
+   - Key types `getJWK` can't convert (future ML-DSA) can't be published by this guard either.
+
+### 4.5 Unchanged by PR 1
+
+- ZMS public keys / ZMS JWK lists in `DataStore` (still `athenz.conf`; they verify `sys.auth`).
+- `getPublicKey` / `svcPublicKeyCache` role-token and ntoken validation.
+- Client-side `athenz.conf` consumers (`JwtsSigningKeyResolver`, ZPE).
+- How ZTS loads and uses its private keys.
+
+### 4.6 Tests
+
+`DataStoreTest`: property parsing and invalid value; default mode ignores `sys.auth`;
+add/remove keys (rfc and non-rfc); unchanged keys; service missing / no keys / no services /
+only invalid keys; invalid key skipped; missing signing key published; signing key already
+published not duplicated; signing key id reused with a different / invalid / null key; signing
+keys set after load force a rebuild; signing keys ignored in default mode and when
+`sys.auth.zts` has no valid keys; other domains ignored; `sys.auth` delete; `jwkKeyIds`.
+`ZTSImplTest`: `/athenzjwk` zts section follows the rebuilt list and refreshes before the 24h
+interval; `getSigningPublicKey` (valid, null id, unextractable key); default-mode behavior.
+
+### 4.7 Verification before enabling `sys_auth` in an environment
+
+1. `sys.auth.zts` public keys (`GET /zms/v1/domain/sys.auth/service/zts`) **must include**
+   every key ZTS currently signs with.
+2. Audit `sys.auth.zts` for stale or unexpected keys — all of them become published.
+3. Capture `/oauth2/keys`, `/oauth2/keys?rfc=true` and `/athenzjwk` before the flip; after it
+   they must match (or differ only by intended keys).
+4. Smoke test: access token and ID token validated against the JWKS; one token-exchange or JAG
+   flow (exercises ZTS self-validation).
+
+---
+
+## 5. PR 2 — runtime private key rotation (planned)
+
+### 5.1 Prerequisite: signing-use inventory
+
+Confirm the matrix in §3 for the target deployment, in particular `InstanceZTSProvider` and
+any non-Java ZPE clients. Recommended first cut: rotate only the JWT signing key
+(`keyAlgoForJsonWebObjects`).
+
+### 5.2 Where private keys are used today
+
+Loaded once in `ZTSImpl.loadServicePrivateKey()` (`ZTSImpl.java:1140`) into
+`privateECKey`, `privateRSAKey`, `privateOrigKey`, then copied into:
+
+| Consumer | Location |
+|---|---|
+| `TokenIssuancePolicy.getServerPrivateKey` / `getSignPrivateKey` (tokens, policies, bundles) | `ZTSImpl.getServerPrivateKey`, `getSignPrivateKey` |
+| `InstanceProviderManager` → `provider.setPrivateKey` once per provider | `ZTSImpl.java:422`, `InstanceProviderManager.java:194` |
+| `ExternalPdpTokenProcessor` builder | `ZTSImpl.java:495` |
+| Change log store (`ChangeLogStoreFactory.create(dir, PrivateKey, keyId)`) | `ZTSImpl.java:979` |
+| OpenID discovery algorithm list | `ZTSImpl.java:626` |
+
+About 65 upstream test references use the `protected` key fields directly.
+
+### 5.3 Design
+
+- **`KeyProvider`** that answers "current signing key(s)", used for every reference above.
+  - Default implementation returns the static startup keys: no behavior change, no new
+    threads.
+  - Opt-in implementation reloads from the `PrivateKeyStore`, parses the §2.1 key id
+    convention and picks, per algorithm, the newest key with `nbf <= now`. Each ZTS instance
+    decides independently from the same rule (fleet converges within clock skew).
+- Hold the current keys in one `AtomicReference` to an immutable {RSA, EC, orig} snapshot.
+  Swap only on a complete, valid set (`PrivateKeyStore` implementations such as
+  `NormalizingK8sSecretPrivateKeyStore` return `null` on errors).
+- **Keep `DataStore` in sync:** on every swap call
+  `dataStore.setZtsSigningPublicKeys(getSigningPublicKeys())`. It already forces a rebuild
+  (§4.4), so a key ZTS stopped using is no longer published by the guard. Only swap to a key
+  whose public key is already in `sys.auth.zts` (§5.5); otherwise the guard publishes it, but
+  validators haven't had the lead time to fetch it.
+- Keep the old constructors and builder overloads; add accessors for the protected fields used
+  by tests.
+- **`InstanceZTSProvider.setPrivateKey`** (`InstanceZTSProvider.java:157-163`) writes `keyId`,
+  `sigAlg` and `signer` non-atomically. Replace with an immutable holder and document that
+  `setPrivateKey` may be called more than once.
+- **OpenID discovery algorithms** must be computed from the currently loaded keys (needed for
+  ML-DSA).
+- **ML-DSA:** `DataStore.getJWK` needs `AKP` JWK support (draft-ietf-cose-dilithium), and the
+  JWT libraries used by validators must support it. Until then ML-DSA public keys are skipped
+  with a WARN and never published, and the §4.4 guard can't publish them either: ML-DSA needs
+  JWK support before it can be a rotated signing key.
+
+### 5.4 Change log store
+
+- `ZMSFileChangeLogStore` signs 24h ntokens to ZMS with the key passed at startup
+  (`ZMSFileChangeLogStore.java:130`). Do not hot-swap it. Documented rule: with the ZMS change
+  log store, the startup key must stay in `sys.auth.zts` while ZTS runs on it (or restart ZTS
+  on the rotation cadence). If the key is retired, ZMS rejects the sync and ZTS stops getting
+  domain updates — including the `sys.auth` updates PR 1 depends on.
+- `S3ChangeLogStoreFactory` (`libs/java/server_aws_common`, package
+  `io.athenz.server.aws.common.store.impl`) ignores the `privateKey`/`privateKeyId` arguments
+  of `create()` and returns `new S3ChangeLogStore(rootDirectory)`. `S3ChangeLogStore.getS3Client()`
+  builds the client with the AWS SDK default credentials provider chain (the ZTS host's IAM
+  role), so the signing key is not involved and rotation cannot break sync.
+- Typical from-scratch flow: bootstrap with a static `athenz.conf` key and the ZMS change log
+  store, then switch to S3 and enable rotation.
+
+### 5.5 Activation contract
+
+A key is only used once `now >= nbf` from its key id, and the publisher must have published
+its public key at least the lead time in §2.3 before `nbf`.
+
+---
+
+## 6. Out of scope
+
+- ZMS signing key rotation (domain data).
+- X.509 certificate signer keys.
+- Node.js ZPE JWK-file support (separate upstream PR).
+
+## 7. Open questions
+
+1. Should the PR 1 rebuild also run on a timer? Domain updates are probably enough since
+   `sys.auth` changes propagate via the normal sync.
+2. PR 2 property names and whether reload is a `KeyProvider` factory class or a flag on the
+   existing `PrivateKeyStore`.
+3. Should role-token/policy signing get its own key setting so JWT-only rotation is explicit in
+   config?

@@ -6143,4 +6143,260 @@ public class DataStoreTest {
         assertNotNull(fetchedRole);
         assertEquals(fetchedRole.getName(), "coretech:role.admin");
     }
+
+    private DataCache createZtsServiceCache(final String serviceName, com.yahoo.athenz.zms.PublicKeyEntry... keys) {
+        ServiceIdentity service = new ServiceIdentity().setName(serviceName);
+        if (keys != null) {
+            service.setPublicKeys(new ArrayList<>(List.of(keys)));
+        }
+        DomainData domainData = new DomainData().setName("sys.auth");
+        domainData.setServices(new ArrayList<>(List.of(service)));
+        DataCache dataCache = new DataCache();
+        dataCache.setDomainData(domainData);
+        return dataCache;
+    }
+
+    private com.yahoo.athenz.zms.PublicKeyEntry keyEntry(final String id, final String key) {
+        return new com.yahoo.athenz.zms.PublicKeyEntry().setId(id).setKey(key);
+    }
+
+    private Set<String> kids(com.yahoo.athenz.zts.JWKList jwkList) {
+        return DataStore.jwkKeyIds(jwkList.getKeys());
+    }
+
+    private DataStore createSysAuthJwkStore() {
+        System.setProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE, ZTSConsts.ZTS_JWK_SOURCE_SYS_AUTH);
+        try {
+            ChangeLogStore clogStore = new MockZMSFileChangeLogStore(ZTS_DATA_STORE_PATH, pkey, "0");
+            return new DataStore(clogStore, null, ztsMetric);
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE);
+        }
+    }
+
+    @Test
+    public void testIsZtsJwkFromSysAuthValues() {
+        assertTrue(DataStore.isZtsJwkFromSysAuth("sys_auth"));
+        assertTrue(DataStore.isZtsJwkFromSysAuth("SYS_AUTH"));
+        assertFalse(DataStore.isZtsJwkFromSysAuth("athenz_conf"));
+        assertThrows(IllegalArgumentException.class, () -> DataStore.isZtsJwkFromSysAuth("unknown"));
+    }
+
+    @Test
+    public void testZtsJwkSourceInvalidProperty() {
+        System.setProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE, "unknown");
+        try {
+            ChangeLogStore clogStore = new MockZMSFileChangeLogStore(ZTS_DATA_STORE_PATH, pkey, "0");
+            assertThrows(IllegalArgumentException.class, () -> new DataStore(clogStore, null, ztsMetric));
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE);
+        }
+    }
+
+    @Test
+    public void testZtsJwkDefaultSourceIgnoresSysAuth() {
+        ChangeLogStore clogStore = new MockZMSFileChangeLogStore(ZTS_DATA_STORE_PATH, pkey, "0");
+        DataStore store = new DataStore(clogStore, null, ztsMetric);
+        assertFalse(store.isZtsJwkFromSysAuth());
+
+        com.yahoo.athenz.zts.JWKList jwkList = store.getZtsJWKList(Boolean.FALSE);
+        com.yahoo.athenz.zts.JWKList jwkListRfc = store.getZtsJWKList(Boolean.TRUE);
+        assertEquals(kids(jwkList), Set.of("0", "ec.0"));
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+        assertSame(store.getZtsJWKList(Boolean.TRUE), jwkListRfc);
+        assertEquals(store.getZtsJwkVersion(), 0);
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthAddRemoveKeys() {
+        DataStore store = createSysAuthJwkStore();
+        assertTrue(store.isZtsJwkFromSysAuth());
+
+        // before sys.auth is loaded we serve the athenz.conf bootstrap keys
+
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("0", "ec.0"));
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("k2", ZTS_Y64_CERT2)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1", "k2"));
+        assertEquals(kids(store.getZtsJWKList(Boolean.TRUE)), Set.of("k1", "k2"));
+        assertEquals(store.getZtsJwkVersion(), 1);
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1"));
+        assertEquals(kids(store.getZtsJWKList(Boolean.TRUE)), Set.of("k1"));
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthUnchangedKeys() {
+        DataStore store = createSysAuthJwkStore();
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        com.yahoo.athenz.zts.JWKList jwkList = store.getZtsJWKList(Boolean.FALSE);
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthNoValidKeysRetained() {
+        DataStore store = createSysAuthJwkStore();
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        com.yahoo.athenz.zts.JWKList jwkList = store.getZtsJWKList(Boolean.FALSE);
+        com.yahoo.athenz.zts.JWKList jwkListRfc = store.getZtsJWKList(Boolean.TRUE);
+
+        // service without keys
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", (com.yahoo.athenz.zms.PublicKeyEntry[]) null));
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+        assertSame(store.getZtsJWKList(Boolean.TRUE), jwkListRfc);
+
+        // service missing
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zms", keyEntry("k2", ZTS_Y64_CERT2)));
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+
+        // domain without services
+
+        DataCache dataCache = new DataCache();
+        dataCache.setDomainData(new DomainData().setName("sys.auth"));
+        store.addDomainToCache("sys.auth", dataCache);
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+
+        // only invalid keys
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("bad", "invalid-key"), keyEntry(null, ZTS_Y64_CERT2)));
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+        assertSame(store.getZtsJWKList(Boolean.TRUE), jwkListRfc);
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthInvalidKeySkipped() {
+        DataStore store = createSysAuthJwkStore();
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("bad", "invalid-key")));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1"));
+        assertEquals(kids(store.getZtsJWKList(Boolean.TRUE)), Set.of("k1"));
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthPublishesMissingSigningKey() {
+        DataStore store = createSysAuthJwkStore();
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1", "s0"));
+        assertEquals(kids(store.getZtsJWKList(Boolean.TRUE)), Set.of("k1", "s0"));
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthSigningKeyAlreadyPublished() {
+        DataStore store = createSysAuthJwkStore();
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("s0", ZTS_Y64_CERT0)));
+        assertEquals(store.getZtsJWKList(Boolean.FALSE).getKeys().size(), 2);
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1", "s0"));
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthSigningKeyIdReused() {
+        DataStore store = createSysAuthJwkStore();
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+
+        // sys.auth.zts publishes a different key under the signing key id
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("s0", ZTS_Y64_CERT2)));
+        com.yahoo.athenz.zts.JWK published = store.getZtsJWKList(Boolean.FALSE).getKeys().stream()
+                .filter(jwk -> "s0".equals(jwk.getKid())).findFirst().orElseThrow();
+        assertEquals(published, store.getJWK(ZTS_Y64_CERT0, "s0", false));
+        assertEquals(store.getZtsJWKList(Boolean.FALSE).getKeys().size(), 2);
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthSigningKeyIdReusedInvalidPublished() {
+        DataStore store = createSysAuthJwkStore();
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("s0", "invalid-key")));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1", "s0"));
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("s0", null)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1", "s0"));
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthSigningKeysSetAfterLoad() {
+        DataStore store = createSysAuthJwkStore();
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1"));
+        assertEquals(store.getZtsJwkVersion(), 1);
+
+        // setting the signing keys forces a rebuild from the cached sys.auth domain
+
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1", "s0"));
+        assertEquals(store.getZtsJwkVersion(), 2);
+    }
+
+    @Test
+    public void testZtsJwkSigningKeysBeforeLoadAndDefaultSource() {
+        DataStore store = createSysAuthJwkStore();
+        store.setZtsSigningPublicKeys(null);
+        assertEquals(store.getZtsJwkVersion(), 0);
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1"));
+
+        ChangeLogStore clogStore = new MockZMSFileChangeLogStore(ZTS_DATA_STORE_PATH, pkey, "0");
+        DataStore defaultStore = new DataStore(clogStore, null, ztsMetric);
+        defaultStore.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        defaultStore.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+        assertEquals(kids(defaultStore.getZtsJWKList(Boolean.FALSE)), Set.of("0", "ec.0"));
+        assertEquals(defaultStore.getZtsJwkVersion(), 0);
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthNoValidSysAuthKeysIgnoresSigningKeys() {
+        DataStore store = createSysAuthJwkStore();
+        com.yahoo.athenz.zts.JWKList jwkList = store.getZtsJWKList(Boolean.FALSE);
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+
+        // signing keys alone never replace the current lists
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("bad", "invalid-key")));
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthOtherDomainIgnored() {
+        DataStore store = createSysAuthJwkStore();
+        com.yahoo.athenz.zts.JWKList jwkList = store.getZtsJWKList(Boolean.FALSE);
+
+        DataCache dataCache = createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1));
+        dataCache.getDomainData().setName("coretech");
+        store.addDomainToCache("coretech", dataCache);
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthDomainDeleteRetained() {
+        DataStore store = createSysAuthJwkStore();
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        com.yahoo.athenz.zts.JWKList jwkList = store.getZtsJWKList(Boolean.FALSE);
+
+        store.deleteDomainFromCache("sys.auth");
+        assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+    }
+
+    @Test
+    public void testJwkKeyIdsNull() {
+        assertTrue(DataStore.jwkKeyIds(null).isEmpty());
+    }
 }

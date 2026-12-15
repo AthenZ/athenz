@@ -105,6 +105,7 @@ import jakarta.ws.rs.core.Response;
 import java.io.File;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.security.PublicKey;
 import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.UUID;
@@ -194,6 +195,7 @@ public class ZTSImpl implements ZTSHandler {
     protected Info serverInfo = null;
     protected AthenzJWKConfig jwkConfig;
     private long lastAthenzJWKUpdateTime = 0;
+    private volatile long athenzJwkZtsVersion = 0;
     protected int millisBetweenAthenzJWKUpdates = 0;
     private final Object updateJWKMutex = new Object();
     protected ExternalCredentialsManager externalCredentialsManager;
@@ -381,6 +383,10 @@ public class ZTSImpl implements ZTSHandler {
 
             dataStore.setServiceCredentialsKey(serviceCredsEncryptionKey, serviceCredsEncryptionAlgorithm);
 
+            // set the public keys we sign with so they're always published
+
+            dataStore.setZtsSigningPublicKeys(getSigningPublicKeys());
+
             // Initialize our storage subsystem which would load all data into
             // memory and if necessary retrieve the data from ZMS. It will also
             // create the thread to monitor for changes from ZMS
@@ -389,6 +395,7 @@ public class ZTSImpl implements ZTSHandler {
 
         } else {
             dataStore = implDataStore;
+            dataStore.setZtsSigningPublicKeys(getSigningPublicKeys());
         }
 
         // set our authorizer
@@ -553,6 +560,7 @@ public class ZTSImpl implements ZTSHandler {
                 System.getProperty(ZTSConsts.ZTS_PROP_JWK_UPDATE_INTERVAL_HOURS, "24"));
 
         jwkConfig = new AthenzJWKConfig();
+        athenzJwkZtsVersion = dataStore.getZtsJwkVersion();
 
         ServiceIdentity ztsService = sysAuthService(ServerCommonConsts.ZTS_SERVICE);
         ServiceIdentity zmsService = sysAuthService(ServerCommonConsts.ZMS_SERVICE);
@@ -1370,19 +1378,62 @@ public class ZTSImpl implements ZTSHandler {
 
     protected void validateAthenzJwkIsUpdated(ResourceContext ctx) {
 
-        if ((lastAthenzJWKUpdateTime == 0) || (lastAthenzJWKUpdateTime + millisBetweenAthenzJWKUpdates < System.currentTimeMillis())) {
+        if (isAthenzJwkUpdateRequired()) {
             synchronized (updateJWKMutex) {
-                if (lastAthenzJWKUpdateTime == 0 || (lastAthenzJWKUpdateTime + millisBetweenAthenzJWKUpdates < System.currentTimeMillis())) {
+                if (isAthenzJwkUpdateRequired()) {
+
+                    // record the zts jwk version before reading the keys so a rebuild
+                    // that happens while we're updating triggers another update
+
+                    final boolean ztsJwkRebuilt = isZtsJwkRebuiltFromSysAuth();
+                    athenzJwkZtsVersion = dataStore.getZtsJwkVersion();
+
                     final ServiceIdentity ztsService = getServiceIdentity(ctx, ServerCommonConsts.ATHENZ_SYS_DOMAIN,
                             ServerCommonConsts.ZTS_SERVICE);
                     final ServiceIdentity zmsService = getServiceIdentity(ctx, ServerCommonConsts.ATHENZ_SYS_DOMAIN,
                             ServerCommonConsts.ZMS_SERVICE);
 
-                    if (hasNewJWKConfig(zmsService.getModified(), ztsService.getModified())) {
+                    if (ztsJwkRebuilt || hasNewJWKConfig(zmsService.getModified(), ztsService.getModified())) {
                         updateAthenzJWK(ztsService, zmsService);
                     }
                 }
             }
+        }
+    }
+
+    boolean isAthenzJwkUpdateRequired() {
+        if (lastAthenzJWKUpdateTime == 0 || lastAthenzJWKUpdateTime + millisBetweenAthenzJWKUpdates < System.currentTimeMillis()) {
+            return true;
+        }
+        return isZtsJwkRebuiltFromSysAuth();
+    }
+
+    boolean isZtsJwkRebuiltFromSysAuth() {
+        return dataStore.isZtsJwkFromSysAuth() && dataStore.getZtsJwkVersion() != athenzJwkZtsVersion;
+    }
+
+    List<com.yahoo.athenz.zms.PublicKeyEntry> getSigningPublicKeys() {
+        final List<com.yahoo.athenz.zms.PublicKeyEntry> publicKeys = new ArrayList<>();
+        for (ServerPrivateKey privateKey : new ServerPrivateKey[] { privateECKey, privateRSAKey, privateOrigKey }) {
+            final com.yahoo.athenz.zms.PublicKeyEntry publicKey = getSigningPublicKey(privateKey);
+            if (publicKey != null) {
+                publicKeys.add(publicKey);
+            }
+        }
+        return publicKeys;
+    }
+
+    static com.yahoo.athenz.zms.PublicKeyEntry getSigningPublicKey(ServerPrivateKey privateKey) {
+        if (privateKey == null || privateKey.getId() == null) {
+            return null;
+        }
+        try {
+            final PublicKey publicKey = Crypto.extractPublicKey(privateKey.getKey());
+            return new com.yahoo.athenz.zms.PublicKeyEntry().setId(privateKey.getId())
+                    .setKey(Crypto.ybase64EncodeString(Crypto.convertToPEMFormat(publicKey)));
+        } catch (Exception ex) {
+            LOGGER.error("Unable to extract public key for signing key id: {}", privateKey.getId(), ex);
+            return null;
         }
     }
 
@@ -1395,7 +1446,8 @@ public class ZTSImpl implements ZTSHandler {
             return;
         }
 
-        final List<JWK> ztsJWKList = getJWKList(ztsPublicKeys);
+        final List<JWK> ztsJWKList = dataStore.isZtsJwkFromSysAuth() ?
+                dataStore.getZtsJWKList(Boolean.TRUE).getKeys() : getJWKList(ztsPublicKeys);
         final List<JWK> zmsJWKList = getJWKList(zmsPublicKeys);
 
         if (ztsJWKList == null || zmsJWKList == null) {
