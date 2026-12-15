@@ -6363,6 +6363,20 @@ public class DataStoreTest {
     }
 
     @Test
+    public void testZtsJwkSigningKeysDuplicateIds() {
+        DataStore store = createSysAuthJwkStore();
+        assertThrows(IllegalArgumentException.class, () -> store.setZtsSigningPublicKeys(
+                List.of(keyEntry("0", ZTS_Y64_CERT0), keyEntry("0", ZTS_Y64_CERT1))));
+
+        // default source does not use the signing keys so duplicate ids are allowed
+
+        ChangeLogStore clogStore = new MockZMSFileChangeLogStore(ZTS_DATA_STORE_PATH, pkey, "0");
+        DataStore defaultStore = new DataStore(clogStore, null, ztsMetric);
+        defaultStore.setZtsSigningPublicKeys(List.of(keyEntry("0", ZTS_Y64_CERT0), keyEntry("0", ZTS_Y64_CERT1)));
+        assertEquals(kids(defaultStore.getZtsJWKList(Boolean.FALSE)), Set.of("0", "ec.0"));
+    }
+
+    @Test
     public void testZtsJwkFromSysAuthNoValidSysAuthKeysIgnoresSigningKeys() {
         DataStore store = createSysAuthJwkStore();
         com.yahoo.athenz.zts.JWKList jwkList = store.getZtsJWKList(Boolean.FALSE);

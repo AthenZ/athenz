@@ -660,8 +660,19 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
      * When sourcing JWKs from sys.auth, these keys are always published with their actual
      * value, and the lists are rebuilt from the cached sys.auth domain if already loaded.
      * @param publicKeys signing public keys
+     * @throws IllegalArgumentException if sourcing JWKs from sys.auth and key ids are not distinct
      */
     public void setZtsSigningPublicKeys(final List<PublicKeyEntry> publicKeys) {
+        if (ztsJwkFromSysAuth && publicKeys != null) {
+            final Set<String> keyIds = new HashSet<>();
+            for (PublicKeyEntry publicKey : publicKeys) {
+                if (!keyIds.add(publicKey.getId())) {
+                    throw new IllegalArgumentException("ZTS signing keys must have distinct key ids when "
+                            + ZTSConsts.ZTS_PROP_JWK_SOURCE + "=" + ZTSConsts.ZTS_JWK_SOURCE_SYS_AUTH
+                            + ", duplicate key id: " + publicKey.getId());
+                }
+            }
+        }
         synchronized (ztsJwkMutex) {
             ztsSigningPublicKeys = publicKeys == null ? Collections.emptyList() : List.copyOf(publicKeys);
         }

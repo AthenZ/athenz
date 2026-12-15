@@ -142,10 +142,16 @@ keys in `athenz.conf` could never be retired. Documented in `servers/zts/conf/zt
   `DataStore.getZtsJwkVersion()` differs from the version ZTSImpl last built from
   (`athenzJwkZtsVersion`), and `updateAthenzJWK` uses `dataStore.getZtsJWKList(TRUE)` for the
   zts section. SIA therefore gets new keys on its next refresh instead of up to 24h later.
-  - The version is recorded **before** the keys are read, so a rebuild that lands while
-    `/athenzjwk` is being built triggers one more update instead of being lost.
-  - It is recorded even if `updateAthenzJWK` bails out (e.g. `sys.auth.zms` has no keys), so a
-    failure doesn't make every request take `updateJWKMutex`.
+  - The version is read once, **before** the keys are read, and that snapshot is acknowledged
+    only after `/athenzjwk` is built successfully. A rebuild that lands mid-build triggers one
+    more update instead of being lost.
+  - If the build fails (`sys.auth.zms` missing or without valid keys, `getServiceIdentity`
+    throws), the version stays pending and the build is retried at most once per
+    `millisBetweenAthenzJWKRetries` (60s), so fixing only the ZMS keys still publishes the new
+    ZTS keys without waiting for the 24h interval, and a failure doesn't make every request
+    take `updateJWKMutex`.
+  - In `sys_auth` mode the `sys.auth.zts` public-key list may be missing; the zts section comes
+    from `DataStore`, which keeps the last valid keys.
   - In default mode the 24h interval logic and key source are unchanged.
 
 ### 4.4 Guards
@@ -168,6 +174,12 @@ keys in `athenz.conf` could never be retired. Documented in `servers/zts/conf/zt
    - `setZtsSigningPublicKeys` forces a rebuild from the cached `sys.auth` domain in `sys_auth`
      mode, so a later call (injected `DataStore`, or PR 2 after a key swap) takes effect
      immediately and drops a key ZTS no longer signs with.
+   - In `sys_auth` mode the signing key ids must be distinct: `setZtsSigningPublicKeys` throws
+     `IllegalArgumentException` (ZTS fails to start) on a duplicate. `FilePrivateKeyStore`
+     defaults both the RSA and EC key ids to `0`, so set
+     `athenz.auth.private_key_store.private_rsa_key_id` / `private_ec_key_id`. `sys.auth.zts`
+     holds one key per id, and role tokens and ZPE look keys up by id only, so a shared id
+     can't work with rotation. Default mode does not use the signing keys and is unaffected.
    - Key types `getJWK` can't convert (future ML-DSA) can't be published by this guard either.
 
 ### 4.5 Unchanged by PR 1
@@ -183,10 +195,13 @@ keys in `athenz.conf` could never be retired. Documented in `servers/zts/conf/zt
 add/remove keys (rfc and non-rfc); unchanged keys; service missing / no keys / no services /
 only invalid keys; invalid key skipped; missing signing key published; signing key already
 published not duplicated; signing key id reused with a different / invalid / null key; signing
-keys set after load force a rebuild; signing keys ignored in default mode and when
+keys set after load force a rebuild; duplicate signing key ids rejected (sys_auth only);
+signing keys ignored in default mode and when
 `sys.auth.zts` has no valid keys; other domains ignored; `sys.auth` delete; `jwkKeyIds`.
 `ZTSImplTest`: `/athenzjwk` zts section follows the rebuilt list and refreshes before the 24h
-interval; `getSigningPublicKey` (valid, null id, unextractable key); default-mode behavior.
+interval; a failed build (no / missing `sys.auth.zms`) leaves the version pending, is throttled,
+and is retried once ZMS keys are fixed; null `sys.auth.zts` key list; `getSigningPublicKey`
+(valid, null id, unextractable key); default-mode behavior.
 
 ### 4.7 Verification before enabling `sys_auth` in an environment
 
@@ -235,7 +250,8 @@ About 65 upstream test references use the `protected` key fields directly.
   Swap only on a complete, valid set (`PrivateKeyStore` implementations such as
   `NormalizingK8sSecretPrivateKeyStore` return `null` on errors).
 - **Keep `DataStore` in sync:** on every swap call
-  `dataStore.setZtsSigningPublicKeys(getSigningPublicKeys())`. It already forces a rebuild
+  `dataStore.setZtsSigningPublicKeys(getSigningPublicKeys())` (validate distinct key ids before
+  swapping — it throws on duplicates in `sys_auth` mode). It already forces a rebuild
   (§4.4), so a key ZTS stopped using is no longer published by the guard. Only swap to a key
   whose public key is already in `sys.auth.zts` (§5.5); otherwise the guard publishes it, but
   validators haven't had the lead time to fetch it.

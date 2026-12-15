@@ -196,6 +196,8 @@ public class ZTSImpl implements ZTSHandler {
     protected AthenzJWKConfig jwkConfig;
     private long lastAthenzJWKUpdateTime = 0;
     private volatile long athenzJwkZtsVersion = 0;
+    private volatile long lastAthenzJWKFailureTime = 0;
+    protected long millisBetweenAthenzJWKRetries = 60 * 1000;
     protected int millisBetweenAthenzJWKUpdates = 0;
     private final Object updateJWKMutex = new Object();
     protected ExternalCredentialsManager externalCredentialsManager;
@@ -560,13 +562,13 @@ public class ZTSImpl implements ZTSHandler {
                 System.getProperty(ZTSConsts.ZTS_PROP_JWK_UPDATE_INTERVAL_HOURS, "24"));
 
         jwkConfig = new AthenzJWKConfig();
-        athenzJwkZtsVersion = dataStore.getZtsJwkVersion();
+        final long ztsJwkVersion = dataStore.getZtsJwkVersion();
 
         ServiceIdentity ztsService = sysAuthService(ServerCommonConsts.ZTS_SERVICE);
         ServiceIdentity zmsService = sysAuthService(ServerCommonConsts.ZMS_SERVICE);
 
-        if (ztsService != null && zmsService != null) {
-            updateAthenzJWK(ztsService, zmsService);
+        if (ztsService != null && zmsService != null && updateAthenzJWK(ztsService, zmsService)) {
+            athenzJwkZtsVersion = ztsJwkVersion;
         }
     }
 
@@ -1382,18 +1384,28 @@ public class ZTSImpl implements ZTSHandler {
             synchronized (updateJWKMutex) {
                 if (isAthenzJwkUpdateRequired()) {
 
-                    // acknowledge the zts jwk version before reading the keys so a rebuild
-                    // that happens while we're updating triggers another update
+                    // snapshot the zts jwk version before reading the keys so a rebuild
+                    // that happens while we're updating triggers another update. the
+                    // snapshot is only acknowledged once the config is successfully built
 
-                    final boolean ztsJwkRebuilt = acknowledgeZtsJwkVersion();
+                    final long ztsJwkVersion = dataStore.getZtsJwkVersion();
+                    final boolean ztsJwkRebuilt = isZtsJwkVersionPending(ztsJwkVersion);
 
-                    final ServiceIdentity ztsService = getServiceIdentity(ctx, ServerCommonConsts.ATHENZ_SYS_DOMAIN,
-                            ServerCommonConsts.ZTS_SERVICE);
-                    final ServiceIdentity zmsService = getServiceIdentity(ctx, ServerCommonConsts.ATHENZ_SYS_DOMAIN,
-                            ServerCommonConsts.ZMS_SERVICE);
+                    boolean success = false;
+                    try {
+                        final ServiceIdentity ztsService = getServiceIdentity(ctx, ServerCommonConsts.ATHENZ_SYS_DOMAIN,
+                                ServerCommonConsts.ZTS_SERVICE);
+                        final ServiceIdentity zmsService = getServiceIdentity(ctx, ServerCommonConsts.ATHENZ_SYS_DOMAIN,
+                                ServerCommonConsts.ZMS_SERVICE);
 
-                    if (ztsJwkRebuilt || hasNewJWKConfig(zmsService.getModified(), ztsService.getModified())) {
-                        updateAthenzJWK(ztsService, zmsService);
+                        success = !(ztsJwkRebuilt || hasNewJWKConfig(zmsService.getModified(), ztsService.getModified()))
+                                || updateAthenzJWK(ztsService, zmsService);
+                    } finally {
+                        if (success) {
+                            athenzJwkZtsVersion = ztsJwkVersion;
+                        } else {
+                            lastAthenzJWKFailureTime = System.currentTimeMillis();
+                        }
                     }
                 }
             }
@@ -1408,14 +1420,15 @@ public class ZTSImpl implements ZTSHandler {
     }
 
     boolean isZtsJwkRebuiltFromSysAuth() {
-        return dataStore.isZtsJwkFromSysAuth() && dataStore.getZtsJwkVersion() != athenzJwkZtsVersion;
+
+        // after a failed build we only retry once per retry interval
+
+        return isZtsJwkVersionPending(dataStore.getZtsJwkVersion())
+                && lastAthenzJWKFailureTime + millisBetweenAthenzJWKRetries <= System.currentTimeMillis();
     }
 
-    boolean acknowledgeZtsJwkVersion() {
-        final long ztsJwkVersion = dataStore.getZtsJwkVersion();
-        final boolean ztsJwkRebuilt = dataStore.isZtsJwkFromSysAuth() && ztsJwkVersion != athenzJwkZtsVersion;
-        athenzJwkZtsVersion = ztsJwkVersion;
-        return ztsJwkRebuilt;
+    boolean isZtsJwkVersionPending(long ztsJwkVersion) {
+        return dataStore.isZtsJwkFromSysAuth() && ztsJwkVersion != athenzJwkZtsVersion;
     }
 
     List<com.yahoo.athenz.zms.PublicKeyEntry> getSigningPublicKeys() {
@@ -1443,7 +1456,7 @@ public class ZTSImpl implements ZTSHandler {
         }
     }
 
-    private void updateAthenzJWK(ServiceIdentity ztsService, ServiceIdentity zmsService) {
+    private boolean updateAthenzJWK(ServiceIdentity ztsService, ServiceIdentity zmsService) {
         List<PublicKeyEntry> ztsPublicKeys = ztsService.getPublicKeys();
         List<PublicKeyEntry> zmsPublicKeys = zmsService.getPublicKeys();
 
@@ -1453,7 +1466,7 @@ public class ZTSImpl implements ZTSHandler {
         final boolean ztsJwkFromSysAuth = dataStore.isZtsJwkFromSysAuth();
         if (zmsPublicKeys == null || (!ztsJwkFromSysAuth && ztsPublicKeys == null)) {
             LOGGER.error("ZMS or ZTS public keys are null! cannot build Athenz JWK config file. ZMS: {}, ZTS: {}", zmsPublicKeys, ztsPublicKeys);
-            return;
+            return false;
         }
 
         final List<JWK> ztsJWKList = ztsJwkFromSysAuth ?
@@ -1462,7 +1475,7 @@ public class ZTSImpl implements ZTSHandler {
 
         if (ztsJWKList == null || zmsJWKList == null) {
             LOGGER.error("ZMS or ZTS JWK List is null, cannot build Athenz JWK config file. ZMS: {}, ZTS: {}", zmsJWKList, ztsJWKList);
-            return;
+            return false;
         }
 
         long now = System.currentTimeMillis();
@@ -1474,6 +1487,7 @@ public class ZTSImpl implements ZTSHandler {
         lastAthenzJWKUpdateTime = now;
 
         LOGGER.info("Athenz JWK updated. modify time: {}", nowTs);
+        return true;
     }
 
     protected boolean hasNewJWKConfig(Timestamp zmsModified, Timestamp ztsModified) {

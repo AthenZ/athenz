@@ -2470,26 +2470,77 @@ public class ZTSImplTest {
     }
 
     @Test
-    public void testAcknowledgeZtsJwkVersion() {
+    public void testIsZtsJwkVersionPending() {
         DataStore sysAuthStore = Mockito.spy(createSysAuthJwkDataStore());
         ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
 
-        // version is read once and the same snapshot is acknowledged
-
         Mockito.doReturn(7L).when(sysAuthStore).getZtsJwkVersion();
-        assertTrue(ztsImpl.acknowledgeZtsJwkVersion());
-        assertFalse(ztsImpl.isZtsJwkRebuiltFromSysAuth());
-        assertFalse(ztsImpl.acknowledgeZtsJwkVersion());
-
-        // a rebuild after the acknowledgement is detected
-
-        Mockito.doReturn(8L).when(sysAuthStore).getZtsJwkVersion();
+        assertTrue(ztsImpl.isZtsJwkVersionPending(7L));
         assertTrue(ztsImpl.isZtsJwkRebuiltFromSysAuth());
-        assertTrue(ztsImpl.acknowledgeZtsJwkVersion());
+        assertFalse(ztsImpl.isZtsJwkVersionPending(0L));
 
-        // default source never reports a rebuild
+        // default source never reports a pending version
 
-        assertFalse(zts.acknowledgeZtsJwkVersion());
+        assertFalse(zts.isZtsJwkVersionPending(7L));
+    }
+
+    @Test
+    public void testGetAthenzJWKFromSysAuthFailedBuildRetried() {
+        DataStore sysAuthStore = createSysAuthJwkDataStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
+
+        SignedDomain providerDomain = ZTSTestUtils.signedAuthorizedProviderDomain(privateKey);
+        sysAuthStore.processSignedDomain(providerDomain, false);
+        DomainData sysAuthDomain = providerDomain.getDomain();
+        sysAuthDomain.setServices(Stream.of(createServices("sys.auth", "zts"), createServices("sys.auth", "zms"))
+                .flatMap(List::stream).collect(Collectors.toList()));
+        sysAuthStore.processDomainData(sysAuthDomain);
+
+        SimplePrincipal principal = (SimplePrincipal) SimplePrincipal.create("hockey", "kings",
+                "v=S1,d=hockey;n=kings;s=sig", 0, new PrincipalAuthority());
+        ResourceContext context = createResourceContext(principal);
+        AthenzJWKConfig initialConf = ztsImpl.getAthenzJWKConfig(context);
+
+        ServiceIdentity ztsSrv = sysAuthDomain.getServices().stream()
+                .filter(s -> s.getName().equals("sys.auth.zts")).findFirst().get();
+        ServiceIdentity zmsSrv = sysAuthDomain.getServices().stream()
+                .filter(s -> s.getName().equals("sys.auth.zms")).findFirst().get();
+        List<com.yahoo.athenz.zms.PublicKeyEntry> zmsKeys = zmsSrv.getPublicKeys();
+
+        // zts keys are rebuilt while sys.auth.zms has no keys: the build fails and
+        // the new version is not acknowledged
+
+        ztsSrv.getPublicKeys().add(new com.yahoo.athenz.zms.PublicKeyEntry().setId("1").setKey(DataCacheTest.ZTS_Y64_CERT2));
+        zmsSrv.setPublicKeys(null);
+        sysAuthStore.processDomainData(sysAuthDomain);
+
+        assertEquals(ztsImpl.getAthenzJWKConfig(context), initialConf);
+        assertTrue(ztsImpl.isZtsJwkVersionPending(sysAuthStore.getZtsJwkVersion()));
+
+        // within the retry interval no new attempt is made
+
+        assertFalse(ztsImpl.isAthenzJwkUpdateRequired());
+
+        // sys.auth.zms service missing: the build throws and is still not acknowledged
+
+        ztsImpl.millisBetweenAthenzJWKRetries = 0;
+        sysAuthDomain.setServices(new ArrayList<>(List.of(ztsSrv)));
+        sysAuthStore.processDomainData(sysAuthDomain);
+        assertThrows(ResourceException.class, () -> ztsImpl.getAthenzJWKConfig(context));
+        assertTrue(ztsImpl.isZtsJwkVersionPending(sysAuthStore.getZtsJwkVersion()));
+
+        // restoring only the zms keys (no zts rebuild) publishes the new zts key
+
+        zmsSrv.setPublicKeys(zmsKeys);
+        sysAuthDomain.setServices(new ArrayList<>(List.of(ztsSrv, zmsSrv)));
+        sysAuthStore.processDomainData(sysAuthDomain);
+        assertTrue(ztsImpl.isAthenzJwkUpdateRequired());
+
+        AthenzJWKConfig newConf = ztsImpl.getAthenzJWKConfig(context);
+        assertEquals(newConf.getZts().getKeys().stream().map(com.yahoo.athenz.zts.JWK::getKid)
+                .collect(Collectors.toSet()), Set.of("0", "1"));
+        assertFalse(ztsImpl.isZtsJwkVersionPending(sysAuthStore.getZtsJwkVersion()));
+        assertFalse(ztsImpl.isAthenzJwkUpdateRequired());
     }
 
     @Test
