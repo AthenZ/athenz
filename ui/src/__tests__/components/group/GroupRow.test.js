@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import React from 'react';
+import { fireEvent, waitFor } from '@testing-library/react';
 import GroupRow from '../../../components/group/GroupRow';
 import { colors } from '../../../components/denali/styles';
 import { renderWithRedux } from '../../../tests_utils/ComponentsTestUtils';
@@ -74,5 +75,32 @@ describe('GroupRow', () => {
     it('should not render description icon without a description', () => {
         const { queryByTestId } = renderRow(undefined);
         expect(queryByTestId('description-icon')).toBeNull();
+    });
+
+    it('should confirm the copy only after the clipboard write succeeds', async () => {
+        const writeText = jest.fn().mockResolvedValue();
+        Object.assign(navigator, { clipboard: { writeText } });
+        const { getByTestId, getByText } = renderRow('group for testing');
+        fireEvent.mouseEnter(getByTestId('description-icon'));
+        fireEvent.mouseOver(getByTestId('description-icon'));
+        fireEvent.click(getByTestId('description-icon'));
+        await waitFor(() =>
+            expect(writeText).toHaveBeenCalledWith('group for testing')
+        );
+        await waitFor(() =>
+            expect(getByText('Copied to clipboard')).toBeInTheDocument()
+        );
+    });
+
+    it('should not confirm the copy when the clipboard write fails', async () => {
+        const writeText = jest.fn().mockRejectedValue(new Error('denied'));
+        Object.assign(navigator, { clipboard: { writeText } });
+        const { getByTestId, queryByText } = renderRow('group for testing');
+        fireEvent.mouseEnter(getByTestId('description-icon'));
+        fireEvent.mouseOver(getByTestId('description-icon'));
+        fireEvent.click(getByTestId('description-icon'));
+        await waitFor(() => expect(writeText).toHaveBeenCalled());
+        expect(queryByText('group for testing')).not.toBeNull();
+        expect(queryByText('Copied to clipboard')).toBeNull();
     });
 });

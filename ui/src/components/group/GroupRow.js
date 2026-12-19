@@ -97,6 +97,22 @@ class GroupRow extends React.Component {
         this.localDate = new DateUtils();
     }
 
+    copyDescription(description) {
+        // report success only after the clipboard write actually resolves
+        return Promise.resolve()
+            .then(() => navigator.clipboard.writeText(description))
+            .then(() => {
+                this.setState({ recentlyCopiedToClipboard: true });
+                setTimeout(
+                    () => this.setState({ recentlyCopiedToClipboard: false }),
+                    1000
+                );
+            })
+            .catch(() => {
+                this.setState({ recentlyCopiedToClipboard: false });
+            });
+    }
+
     saveJustification(val) {
         this.setState({ deleteJustification: val });
     }
@@ -228,19 +244,7 @@ class GroupRow extends React.Component {
                         type='button'
                         data-testid='description-icon'
                         aria-label={`Group description: ${group.description}. Press to copy to clipboard.`}
-                        onClick={() => {
-                            this.setState({
-                                recentlyCopiedToClipboard: true,
-                            });
-                            setTimeout(
-                                () =>
-                                    this.setState({
-                                        recentlyCopiedToClipboard: false,
-                                    }),
-                                1000
-                            );
-                            navigator.clipboard.writeText(group.description);
-                        }}
+                        onClick={() => this.copyDescription(group.description)}
                     >
                         <Icon
                             icon={'information-circle'}
