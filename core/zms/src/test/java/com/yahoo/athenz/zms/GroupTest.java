@@ -64,7 +64,8 @@ public class GroupTest {
                 .setMaxMembers(5)
                 .setResourceOwnership(new ResourceGroupOwnership().setMetaOwner("TF"))
                 .setPrincipalDomainFilter("user,+unix.test,-home")
-                .setNotifyDetails("check out https://athenz.io for details");
+                .setNotifyDetails("check out https://athenz.io for details")
+                .setDescription("group description");
 
         Group r2 = new Group()
                 .setName("sys.auth:group.admin")
@@ -87,7 +88,8 @@ public class GroupTest {
                 .setMaxMembers(5)
                 .setResourceOwnership(new ResourceGroupOwnership().setMetaOwner("TF"))
                 .setPrincipalDomainFilter("user,+unix.test,-home")
-                .setNotifyDetails("check out https://athenz.io for details");
+                .setNotifyDetails("check out https://athenz.io for details")
+                .setDescription("group description");
 
         assertEquals(r, r2);
         assertEquals(r, r);
@@ -113,6 +115,7 @@ public class GroupTest {
         assertEquals(r.getResourceOwnership(), new ResourceGroupOwnership().setMetaOwner("TF"));
         assertEquals(r.getPrincipalDomainFilter(), "user,+unix.test,-home");
         assertEquals(r.getNotifyDetails(), "check out https://athenz.io for details");
+        assertEquals(r.getDescription(), "group description");
 
         r2.setLastReviewedDate(Timestamp.fromMillis(123456789124L));
         assertNotEquals(r, r2);
@@ -224,6 +227,13 @@ public class GroupTest {
         r2.setNotifyDetails(null);
         assertNotEquals(r2, r);
         r2.setNotifyDetails("check out https://athenz.io for details");
+        assertEquals(r2, r);
+
+        r2.setDescription("other description");
+        assertNotEquals(r2, r);
+        r2.setDescription(null);
+        assertNotEquals(r2, r);
+        r2.setDescription("group description");
         assertEquals(r2, r);
 
         r2.setAuditLog(null);
@@ -581,7 +591,8 @@ public class GroupTest {
                 .setMaxMembers(5)
                 .setResourceOwnership(new ResourceGroupOwnership().setMetaOwner("TF"))
                 .setPrincipalDomainFilter("user,+unix.test,-home")
-                .setNotifyDetails("check out https://athenz.io for details");
+                .setNotifyDetails("check out https://athenz.io for details")
+                .setDescription("group description");
 
         assertFalse(gm1.getSelfServe());
         assertEquals(gm1.getNotifyRoles(), "role1,domain:role.role2");
@@ -600,6 +611,7 @@ public class GroupTest {
         assertEquals(gm1.getResourceOwnership(), new ResourceGroupOwnership().setMetaOwner("TF"));
         assertEquals(gm1.getPrincipalDomainFilter(), "user,+unix.test,-home");
         assertEquals(gm1.getNotifyDetails(), "check out https://athenz.io for details");
+        assertEquals(gm1.getDescription(), "group description");
 
         GroupMeta gm2 = new GroupMeta()
                 .setSelfServe(false)
@@ -618,7 +630,8 @@ public class GroupTest {
                 .setMaxMembers(5)
                 .setResourceOwnership(new ResourceGroupOwnership().setMetaOwner("TF"))
                 .setPrincipalDomainFilter("user,+unix.test,-home")
-                .setNotifyDetails("check out https://athenz.io for details");
+                .setNotifyDetails("check out https://athenz.io for details")
+                .setDescription("group description");
 
         assertEquals(gm1, gm2);
         assertEquals(gm1, gm1);
@@ -742,6 +755,13 @@ public class GroupTest {
         gm2.setNotifyDetails(null);
         assertNotEquals(gm2, gm1);
         gm2.setNotifyDetails("check out https://athenz.io for details");
+        assertEquals(gm2, gm1);
+
+        gm2.setDescription("other description");
+        assertNotEquals(gm2, gm1);
+        gm2.setDescription(null);
+        assertNotEquals(gm2, gm1);
+        gm2.setDescription("group description");
         assertEquals(gm2, gm1);
 
         Schema schema = ZMSSchema.instance();

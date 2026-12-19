@@ -16058,6 +16058,7 @@ public class JDBCConnectionTest {
         Mockito.when(mockResultSet.next()).thenReturn(true).thenReturn(false);
         Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_DOMAIN_NAME)).thenReturn("domain1");
         Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_AS_GROUP_NAME)).thenReturn("group1");
+        Mockito.when(mockResultSet.getString(JDBCConsts.DB_COLUMN_DESCRIPTION)).thenReturn("group description");
         Mockito.when(mockResultSet.getBoolean(JDBCConsts.DB_COLUMN_SELF_RENEW)).thenReturn(true);
         Mockito.when(mockResultSet.getInt(JDBCConsts.DB_COLUMN_SELF_RENEW_MINS)).thenReturn(60);
         Mockito.when(mockResultSet.getBoolean(JDBCConsts.DB_COLUMN_REVIEW_ENABLED)).thenReturn(true);
@@ -16075,12 +16076,13 @@ public class JDBCConnectionTest {
         assertEquals(objects.size(), 1);
 
         SelfServeObject object1 = new SelfServeObject().setDomainName("domain1").setName("group1")
-                .setSelfRenew(true).setSelfRenewMins(60).setReviewEnabled(true).setAuditEnabled(false)
+                .setDescription("group description").setSelfRenew(true).setSelfRenewMins(60).setReviewEnabled(true).setAuditEnabled(false)
                 .setDeleteProtection(true).setMemberStatus("none")
                 .setMemberExpiryDays(45).setDomainMemberExpiryDays(30);
         assertEquals(objects.get(0), object1);
 
         Mockito.verify(mockPrepStmt, times(1)).setString(1, "%champions%");
+        Mockito.verify(mockPrepStmt, times(1)).setString(2, "%champions%");
 
         jdbcConn.close();
     }
@@ -16194,6 +16196,7 @@ public class JDBCConnectionTest {
         Mockito.verify(mockPrepStmt, times(1)).setInt(1, 101);
         Mockito.verify(mockPrepStmt, times(1)).setInt(2, 101);
         Mockito.verify(mockPrepStmt, times(1)).setString(3, "%x%");
+        Mockito.verify(mockPrepStmt, times(1)).setString(4, "%x%");
 
         jdbcConn.close();
     }
@@ -16991,7 +16994,8 @@ public class JDBCConnectionTest {
                 .setNotifyDetails("notify-details").setNotifyRoles("role").setPrincipalDomainFilter("domain")
                 .setReviewEnabled(true).setResourceOwnership(new ResourceGroupOwnership().setObjectOwner("TF"))
                 .setSelfRenew(true).setSelfRenewMins(10).setSelfServe(true).setServiceExpiryDays(50)
-                .setUserAuthorityExpiration("user-expiration").setUserAuthorityFilter("user-filter");
+                .setUserAuthorityExpiration("user-expiration").setUserAuthorityFilter("user-filter")
+                .setDescription("group description");
 
         Mockito.doReturn(1).when(mockPrepStmt).executeUpdate();
         Mockito.when(mockResultSet.next()).thenReturn(true);
@@ -17018,6 +17022,7 @@ public class JDBCConnectionTest {
         Mockito.verify(mockPrepStmt, times(1)).setInt(15, 10);
         Mockito.verify(mockPrepStmt, times(1)).setString(16, "domain");
         Mockito.verify(mockPrepStmt, times(1)).setString(17, "notify-details");
+        Mockito.verify(mockPrepStmt, times(1)).setString(18, "group description");
 
         jdbcConn.close();
     }
@@ -17032,7 +17037,8 @@ public class JDBCConnectionTest {
                 .setNotifyDetails("notify-details").setNotifyRoles("role").setPrincipalDomainFilter("domain")
                 .setReviewEnabled(true).setResourceOwnership(new ResourceGroupOwnership().setObjectOwner("TF"))
                 .setSelfRenew(true).setSelfRenewMins(10).setSelfServe(true).setServiceExpiryDays(50)
-                .setUserAuthorityExpiration("user-expiration").setUserAuthorityFilter("user-filter");
+                .setUserAuthorityExpiration("user-expiration").setUserAuthorityFilter("user-filter")
+                .setDescription("group description");
 
         Mockito.doReturn(1).when(mockPrepStmt).executeUpdate();
         Mockito.when(mockResultSet.next()).thenReturn(true);
@@ -17058,7 +17064,8 @@ public class JDBCConnectionTest {
         Mockito.verify(mockPrepStmt, times(1)).setInt(13, 10);
         Mockito.verify(mockPrepStmt, times(1)).setString(14, "domain");
         Mockito.verify(mockPrepStmt, times(1)).setString(15, "notify-details");
-        Mockito.verify(mockPrepStmt, times(1)).setInt(16, 4);
+        Mockito.verify(mockPrepStmt, times(1)).setString(16, "group description");
+        Mockito.verify(mockPrepStmt, times(1)).setInt(17, 4);
 
         jdbcConn.close();
     }
@@ -17080,6 +17087,7 @@ public class JDBCConnectionTest {
         Mockito.doReturn("").when(mockResultSet).getString(JDBCConsts.DB_COLUMN_USER_AUTHORITY_EXPIRATION);
         Mockito.doReturn("").when(mockResultSet).getString(JDBCConsts.DB_COLUMN_USER_AUTHORITY_FILTER);
         Mockito.doReturn("user,-home").when(mockResultSet).getString(JDBCConsts.DB_COLUMN_PRINCIPAL_DOMAIN_FILTER);
+        Mockito.doReturn("group description").when(mockResultSet).getString(JDBCConsts.DB_COLUMN_DESCRIPTION);
 
         JDBCConnection jdbcConn = new JDBCConnection(mockConn, true);
         Group group = jdbcConn.getGroup("my-domain", "group1");
@@ -17096,6 +17104,7 @@ public class JDBCConnectionTest {
         assertEquals(group.getLastReviewedDate(), Timestamp.fromMillis(1454358917));
         assertEquals(group.getPrincipalDomainFilter(), "user,-home");
         assertEquals(group.getNotifyDetails(), "notify details");
+        assertEquals(group.getDescription(), "group description");
 
         Mockito.verify(mockPrepStmt, times(1)).setString(1, "my-domain");
         Mockito.verify(mockPrepStmt, times(1)).setString(2, "group1");

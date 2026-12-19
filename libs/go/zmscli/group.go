@@ -412,6 +412,7 @@ func getGroupMetaObject(group *zms.Group) zms.GroupMeta {
 		SelfRenewMins:           group.SelfRenewMins,
 		PrincipalDomainFilter:   group.PrincipalDomainFilter,
 		NotifyDetails:           group.NotifyDetails,
+		Description:             group.Description,
 	}
 }
 
@@ -554,6 +555,27 @@ func (cli Zms) SetGroupNotifyDetails(dn string, gn string, notifyDetails string)
 		return nil, err
 	}
 	s := "[domain " + dn + " group " + gn + " notify-details attribute successfully updated]\n"
+	message := SuccessMessage{
+		Status:  200,
+		Message: s,
+	}
+
+	return cli.dumpByFormat(message, cli.buildYAMLOutput)
+}
+
+func (cli Zms) SetGroupDescription(dn string, gn string, description string) (*string, error) {
+	group, err := cli.Zms.GetGroup(zms.DomainName(dn), zms.EntityName(gn), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	meta := getGroupMetaObject(group)
+	meta.Description = description
+
+	err = cli.Zms.PutGroupMeta(zms.DomainName(dn), zms.EntityName(gn), cli.AuditRef, cli.ResourceOwner, &meta)
+	if err != nil {
+		return nil, err
+	}
+	s := "[domain " + dn + " group " + gn + " description attribute successfully updated]\n"
 	message := SuccessMessage{
 		Status:  200,
 		Message: s,

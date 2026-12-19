@@ -40,3 +40,15 @@ func TestDisplayObjectName(t *testing.T) {
 		t.Error("coretech:role.role1 didn't display the correct object name with no match obj type")
 	}
 }
+
+func TestDumpQuotedStringValue(t *testing.T) {
+	var buf bytes.Buffer
+	dumpQuotedStringValue(&buf, "  ", "description", "")
+	if buf.String() != "" {
+		t.Errorf("empty value should not be dumped, got %q", buf.String())
+	}
+	dumpQuotedStringValue(&buf, "  ", "description", "team: \"editors\"")
+	if buf.String() != "  description: \"team: \\\"editors\\\"\"\n" {
+		t.Errorf("unexpected output: %q", buf.String())
+	}
+}
