@@ -520,7 +520,8 @@ public class ZMSSchema {
             .field("maxMembers", "Int32", true, "Maximum number of members allowed in the group")
             .field("resourceOwnership", "ResourceGroupOwnership", true, "ownership information for the group (read-only attribute)")
             .field("principalDomainFilter", "String", true, "membership filtered based on configured principal domains")
-            .field("notifyDetails", "String", true, "additional details included in the notifications");
+            .field("notifyDetails", "String", true, "additional details included in the notifications")
+            .field("description", "String", true, "a description of the group");
 
         sb.structType("Group", "GroupMeta")
             .comment("The representation for a Group with set of members.")
@@ -882,7 +883,7 @@ public class ZMSSchema {
             .comment("Details for a self-service role or group that a principal may request access to.")
             .field("domainName", "DomainName", false, "name of the domain")
             .field("name", "EntityName", false, "name of the role or group")
-            .field("description", "String", true, "description of the role or group (roles only - groups do not carry a description)")
+            .field("description", "String", true, "description of the role or group")
             .field("selfRenew", "Bool", true, "flag indicates whether expired members can renew their own membership")
             .field("selfRenewMins", "Int32", true, "number of minutes members can renew their membership if self renew is enabled")
             .field("reviewEnabled", "Bool", true, "flag indicates whether membership changes require review and approval")
@@ -3901,9 +3902,9 @@ public class ZMSSchema {
 ;
 
         sb.resource("SelfServeObjects", "GET", "/selfserve/group")
-            .comment("Fetch all self-service groups across all domains whose name contains the given match string. The match is case-insensitive. If the match string is not specified, then all self-service groups are returned. Any authenticated principal may make this call since self-service groups are, by definition, discoverable and requestable by any user.")
+            .comment("Fetch all self-service groups across all domains whose name or description contains the given match string. The match is case-insensitive. If the match string is not specified, then all self-service groups are returned. Any authenticated principal may make this call since self-service groups are, by definition, discoverable and requestable by any user.")
             .name("GetSelfServeGroups")
-            .queryParam("matchString", "matchString", "String", null, "string to match against the group name; if empty all self-service groups are returned")
+            .queryParam("matchString", "matchString", "String", null, "string to match against the group name or description; if empty all self-service groups are returned")
             .queryParam("memberOnly", "memberOnly", "Bool", false, "if true, only return groups the calling principal is already a member of or has a pending request for")
             .auth("", "", true)
             .expected("OK")

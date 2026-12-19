@@ -1311,7 +1311,7 @@ exports[`GroupSettingPage should render 1`] = `
   display: block;
 }
 
-.emotion-210 {
+.emotion-223 {
   padding-bottom: 20px;
   display: flex;
   -webkit-box-pack: justify;
@@ -1327,7 +1327,7 @@ exports[`GroupSettingPage should render 1`] = `
   flex-flow: row nowrap;
 }
 
-.emotion-212 {
+.emotion-225 {
   border: none;
   border-radius: 2px;
   box-shadow: 0 0 0 1px #3697f2 inset;
@@ -1352,25 +1352,25 @@ exports[`GroupSettingPage should render 1`] = `
   color: #3697f2;
 }
 
-.emotion-212:first-of-type {
+.emotion-225:first-of-type {
   margin-left: 0;
 }
 
-.emotion-212:disabled {
+.emotion-225:disabled {
   background: rgba(48,48,48,0.1);
   color: rgba(48,48,48,0.2);
   cursor: not-allowed;
 }
 
-.emotion-212:disabled {
+.emotion-225:disabled {
   box-shadow: 0 0 0 1px rgba(48,48,48,0.1) inset;
 }
 
-.emotion-212:hover:not(:disabled) {
+.emotion-225:hover:not(:disabled) {
   background: #d7e2fd;
 }
 
-.emotion-214 {
+.emotion-227 {
   -webkit-align-items: center;
   -webkit-box-align: center;
   -ms-flex-align: center;
@@ -1393,13 +1393,13 @@ exports[`GroupSettingPage should render 1`] = `
   width: 20px;
 }
 
-.emotion-216 {
+.emotion-229 {
   fill: #303030;
   cursor: inherit;
   vertical-align: text-bottom;
 }
 
-.emotion-217 {
+.emotion-230 {
   margin-right: 0;
   border-left: 1px solid #d5d5d5;
   -webkit-flex: 0 0 350px;
@@ -1414,7 +1414,7 @@ exports[`GroupSettingPage should render 1`] = `
   width: 350px;
 }
 
-.emotion-219 {
+.emotion-232 {
   -webkit-align-items: baseline;
   -webkit-box-align: baseline;
   -ms-flex-align: baseline;
@@ -1430,28 +1430,28 @@ exports[`GroupSettingPage should render 1`] = `
   padding: 20px 30px 20px 15px;
 }
 
-.emotion-221 {
+.emotion-234 {
   font-size: 16px;
   font-weight: 600;
 }
 
-.emotion-223 {
+.emotion-236 {
   color: #3570f4;
   -webkit-text-decoration: none;
   text-decoration: none;
   cursor: pointer;
 }
 
-.emotion-225 {
+.emotion-238 {
   padding: 0 5px;
   color: #d5d5d5;
 }
 
-.emotion-229 {
+.emotion-242 {
   padding: 0 30px 15px 15px;
 }
 
-.emotion-231 {
+.emotion-244 {
   box-sizing: border-box;
   display: inline-flex;
   -webkit-box-flex-flow: row nowrap;
@@ -1465,7 +1465,7 @@ exports[`GroupSettingPage should render 1`] = `
   width: 100%;
 }
 
-.emotion-231 input {
+.emotion-244 input {
   -webkit-appearance: none;
   -moz-appearance: none;
   -ms-appearance: none;
@@ -1491,42 +1491,42 @@ exports[`GroupSettingPage should render 1`] = `
   width: 100%;
 }
 
-.emotion-231.animated input {
+.emotion-244.animated input {
   -webkit-transition: background-color 0.2s ease-in-out,color 0.2s ease-in-out,border 0.2s ease-in-out;
   transition: background-color 0.2s ease-in-out,color 0.2s ease-in-out,border 0.2s ease-in-out;
 }
 
-.emotion-231 input::-webkit-input-placeholder {
+.emotion-244 input::-webkit-input-placeholder {
   color: rgba(48,48,48,0.6);
 }
 
-.emotion-231 input::-moz-placeholder {
+.emotion-244 input::-moz-placeholder {
   color: rgba(48,48,48,0.6);
 }
 
-.emotion-231 input:-ms-input-placeholder {
+.emotion-244 input:-ms-input-placeholder {
   color: rgba(48,48,48,0.6);
 }
 
-.emotion-231 input::placeholder {
+.emotion-244 input::placeholder {
   color: rgba(48,48,48,0.6);
 }
 
-.emotion-231 input.focused,
-.emotion-231 input:active,
-.emotion-231 input:focus {
+.emotion-244 input.focused,
+.emotion-244 input:active,
+.emotion-244 input:focus {
   background: rgba(53,112,244,0.05);
   border-bottom: 2px solid #3570f4;
   color: #303030;
 }
 
-.emotion-231 input:invalid {
+.emotion-244 input:invalid {
   background: rgba(53,112,244,0.05);
   border-bottom: 2px solid #d01111;
   color: #303030;
 }
 
-.emotion-231 .message {
+.emotion-244 .message {
   font-size: 12px;
   left: 0;
   line-height: 1.8;
@@ -1534,22 +1534,22 @@ exports[`GroupSettingPage should render 1`] = `
   top: 2.571rem;
 }
 
-.emotion-231.error input,
-.emotion-231.error input.focused,
-.emotion-231.error input:active,
-.emotion-231.error input:focus {
+.emotion-244.error input,
+.emotion-244.error input.focused,
+.emotion-244.error input:active,
+.emotion-244.error input:focus {
   border-bottom: 2px solid #d01111;
 }
 
-.emotion-231.error .message {
+.emotion-244.error .message {
   color: #d01111;
 }
 
-.emotion-231 input {
+.emotion-244 input {
   padding-right: 28px;
 }
 
-.emotion-231 .input-icon {
+.emotion-244 .input-icon {
   -webkit-align-items: center;
   -webkit-box-align: center;
   -ms-flex-align: center;
@@ -1561,31 +1561,31 @@ exports[`GroupSettingPage should render 1`] = `
   z-index: 1;
 }
 
-.emotion-231 .input-icon[onclick] {
+.emotion-244 .input-icon[onclick] {
   cursor: pointer;
   -webkit-transition: opacity 0.2s ease-in-out;
   transition: opacity 0.2s ease-in-out;
 }
 
-.emotion-231 .input-icon[onclick]:hover {
+.emotion-244 .input-icon[onclick]:hover {
   opacity: 0.7;
 }
 
-.emotion-233 {
+.emotion-246 {
   padding: 0 30px 0 15px;
 }
 
-.emotion-235 {
+.emotion-248 {
   padding: 10px 0;
   display: flex;
 }
 
-.emotion-237 {
+.emotion-250 {
   font-size: 1.25em;
   margin-right: 5px;
 }
 
-.emotion-239 {
+.emotion-252 {
   fill: #303030;
   cursor: inherit;
   vertical-align: baseline;
@@ -2374,6 +2374,47 @@ exports[`GroupSettingPage should render 1`] = `
                     class="emotion-76 emotion-77"
                     width="auto"
                   >
+                    Group Description
+                  </td>
+                  <td
+                    class="emotion-76 emotion-77"
+                    width="auto"
+                  >
+                    <div
+                      class="emotion-116 emotion-117"
+                    >
+                      <div
+                        class="emotion-131 denali-input animated emotion-119 emotion-120"
+                        data-testid="input-wrapper"
+                      >
+                        <input
+                          autocomplete="off"
+                          data-testid="input-node"
+                          id="setting-description"
+                          value=""
+                        />
+                        <div
+                          class="message"
+                          data-testid="message"
+                        />
+                      </div>
+                    </div>
+                  </td>
+                  <td
+                    class="emotion-76 emotion-77"
+                    width="auto"
+                  >
+                    Group Description (Optional)
+                  </td>
+                </tr>
+                <tr
+                  class="emotion-74 emotion-75"
+                  data-testid="setting-row"
+                >
+                  <td
+                    class="emotion-76 emotion-77"
+                    width="auto"
+                  >
                     Max Members (Number)
                   </td>
                   <td
@@ -2453,17 +2494,17 @@ exports[`GroupSettingPage should render 1`] = `
               </tbody>
             </table>
             <div
-              class="emotion-210 emotion-211"
+              class="emotion-223 emotion-224"
             >
               <div>
                 <button
-                  class="emotion-212 denali-button"
+                  class="emotion-225 denali-button"
                   disabled=""
                 >
                   Submit
                 </button>
                 <button
-                  class="emotion-212 denali-button"
+                  class="emotion-225 denali-button"
                 >
                   Reset
                 </button>
@@ -2476,11 +2517,11 @@ exports[`GroupSettingPage should render 1`] = `
         data-testid="user-domains"
       >
         <div
-          class="emotion-214 emotion-215"
+          class="emotion-227 emotion-228"
           data-testid="toggle-domain"
         >
           <svg
-            class="emotion-216"
+            class="emotion-229"
             data-testid="icon"
             data-wdio=""
             height="1em"
@@ -2497,30 +2538,30 @@ exports[`GroupSettingPage should render 1`] = `
           </svg>
         </div>
         <div
-          class="emotion-217 emotion-218"
+          class="emotion-230 emotion-231"
         >
           <div
-            class="emotion-219 emotion-220"
+            class="emotion-232 emotion-233"
           >
             <div
-              class="emotion-221 emotion-222"
+              class="emotion-234 emotion-235"
             >
               My Domains
             </div>
             <div>
               <a
-                class="emotion-223 emotion-224"
+                class="emotion-236 emotion-237"
                 href="/domain/create"
               >
                 Create
               </a>
               <span
-                class="emotion-225 emotion-226"
+                class="emotion-238 emotion-239"
               >
                  | 
               </span>
               <a
-                class="emotion-223 emotion-224"
+                class="emotion-236 emotion-237"
                 href="/domain/manage"
               >
                 Manage
@@ -2528,10 +2569,10 @@ exports[`GroupSettingPage should render 1`] = `
             </div>
           </div>
           <div
-            class="emotion-229 emotion-230"
+            class="emotion-242 emotion-243"
           >
             <div
-              class="emotion-231 denali-input animated"
+              class="emotion-244 denali-input animated"
               data-testid="input-wrapper"
             >
               <input
@@ -2572,17 +2613,17 @@ exports[`GroupSettingPage should render 1`] = `
             </div>
           </div>
           <div
-            class="emotion-233 emotion-234"
+            class="emotion-246 emotion-247"
             data-testid="domain-list"
           >
             <div
-              class="emotion-235 emotion-236"
+              class="emotion-248 emotion-249"
             >
               <div
-                class="emotion-237 emotion-238"
+                class="emotion-250 emotion-251"
               >
                 <svg
-                  class="emotion-239"
+                  class="emotion-252"
                   data-testid="icon"
                   data-wdio=""
                   height="1em"
@@ -2605,20 +2646,20 @@ exports[`GroupSettingPage should render 1`] = `
                 </svg>
               </div>
               <a
-                class="emotion-223 emotion-224"
+                class="emotion-236 emotion-237"
                 href="/domain/athens/role"
               >
                 athens
               </a>
             </div>
             <div
-              class="emotion-235 emotion-236"
+              class="emotion-248 emotion-249"
             >
               <div
-                class="emotion-237 emotion-238"
+                class="emotion-250 emotion-251"
               >
                 <svg
-                  class="emotion-239"
+                  class="emotion-252"
                   data-testid="icon"
                   data-wdio=""
                   height="1em"
@@ -2641,7 +2682,7 @@ exports[`GroupSettingPage should render 1`] = `
                 </svg>
               </div>
               <a
-                class="emotion-223 emotion-224"
+                class="emotion-236 emotion-237"
                 href="/domain/athens.ci/role"
               >
                 athens.ci

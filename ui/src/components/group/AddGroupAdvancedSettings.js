@@ -18,6 +18,7 @@ import {
     AUTHORITY_FILTERS,
     SELF_RENEW_MINS_DESC,
     GROUP,
+    DESCRIPTION,
 } from '../constants/constants';
 
 export default class AddGroupAdvancedSettings extends React.Component {
@@ -170,6 +171,15 @@ export default class AddGroupAdvancedSettings extends React.Component {
                 options={this.state.dateUserAuthorityAttributes}
                 placeholder={AUTHORITY_EXPIRY}
                 desc={AUTHORITY_EXPIRY_DESC}
+                onValueChange={this.advancedSettingsChanged}
+                inModal={true}
+            />,
+            <SettingRow
+                key={'setting-row-description'}
+                name='description'
+                label='Description'
+                type='text'
+                desc={DESCRIPTION}
                 onValueChange={this.advancedSettingsChanged}
                 inModal={true}
             />,

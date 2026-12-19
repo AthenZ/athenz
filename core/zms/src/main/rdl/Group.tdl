@@ -71,6 +71,7 @@ type GroupMeta Struct {
     ResourceGroupOwnership resourceOwnership (optional); //ownership information for the group (read-only attribute)
     String principalDomainFilter (optional, x_allowempty="true"); //membership filtered based on configured principal domains
     String notifyDetails (optional, x_allowempty="true"); //additional details included in the notifications
+    String description (optional, x_allowempty="true"); //a description of the group
 }
 
 //The representation for a Group with set of members.

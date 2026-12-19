@@ -83,6 +83,7 @@ class GroupRow extends React.Component {
         this.state = {
             name: NameUtils.getShortName(':group.', this.props.details.name),
             showDelete: false,
+            recentlyCopiedToClipboard: false,
         };
         this.localDate = new DateUtils();
     }
@@ -210,7 +211,46 @@ class GroupRow extends React.Component {
             </Menu>
         );
 
+        let iconDescription = (
+            <Menu
+                placement='bottom-start'
+                trigger={
+                    <span data-testid='description-icon'>
+                        <Icon
+                            icon={'information-circle'}
+                            color={colors.icons}
+                            size={'1.15em'}
+                            verticalAlign={'text-bottom'}
+                            enableTitle={false}
+                            onClick={() => {
+                                this.setState({
+                                    recentlyCopiedToClipboard: true,
+                                });
+                                setTimeout(
+                                    () =>
+                                        this.setState({
+                                            recentlyCopiedToClipboard: false,
+                                        }),
+                                    1000
+                                );
+                                navigator.clipboard.writeText(
+                                    group.description
+                                );
+                            }}
+                        />
+                    </span>
+                }
+            >
+                <MenuDiv>
+                    {this.state.recentlyCopiedToClipboard
+                        ? 'Copied to clipboard'
+                        : group.description}
+                </MenuDiv>
+            </Menu>
+        );
+
         let AuditIcon = auditEnabled ? iconAudit : '';
+        let GroupDescriptionIcon = group.description ? iconDescription : '';
 
         let NameSpan =
             AuditIcon === '' ? (
@@ -231,7 +271,7 @@ class GroupRow extends React.Component {
             >
                 <TDStyled color={color} align={left}>
                     {AuditIcon}
-                    {NameSpan}
+                    {NameSpan} {GroupDescriptionIcon}
                 </TDStyled>
                 <TDStyled color={color} align={left}>
                     {this.localDate.getLocalDate(

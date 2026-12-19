@@ -528,11 +528,11 @@ public class JDBCConnection implements ObjectStoreConnection {
     private static final String SQL_INSERT_GROUP = "INSERT INTO principal_group (name, domain_id, audit_enabled, self_serve, "
             + "review_enabled, notify_roles, user_authority_filter, user_authority_expiration, member_expiry_days, "
             + "service_expiry_days, delete_protection, last_reviewed_time, max_members, self_renew, self_renew_mins, "
-            + "principal_domain_filter, notify_details) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);";
+            + "principal_domain_filter, notify_details, description) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);";
     private static final String SQL_UPDATE_GROUP = "UPDATE principal_group SET audit_enabled=?, self_serve=?, "
             + "review_enabled=?, notify_roles=?, user_authority_filter=?, user_authority_expiration=?, "
             + "member_expiry_days=?, service_expiry_days=?, delete_protection=?, last_reviewed_time=?, "
-            + "max_members=?, self_renew=?, self_renew_mins=?, principal_domain_filter=?, notify_details=? WHERE group_id=?;";
+            + "max_members=?, self_renew=?, self_renew_mins=?, principal_domain_filter=?, notify_details=?, description=? WHERE group_id=?;";
     private static final String SQL_GET_GROUP_ID = "SELECT group_id FROM principal_group WHERE domain_id=? AND name=?;";
     private static final String SQL_DELETE_GROUP = "DELETE FROM principal_group WHERE domain_id=? AND name=?;";
     private static final String SQL_UPDATE_GROUP_MOD_TIMESTAMP = "UPDATE principal_group "
@@ -817,15 +817,18 @@ public class JDBCConnection implements ObjectStoreConnection {
             + " AND (rm.principal_id IS NOT NULL OR prm.principal_id IS NOT NULL OR inh.role_id IS NOT NULL)"
             + " ORDER BY domain.name, role.name;";
     private static final String SQL_GET_SELF_SERVE_GROUPS = "SELECT domain.name AS domain_name,"
-            + " principal_group.name AS group_name, principal_group.self_renew, principal_group.self_renew_mins,"
+            + " principal_group.name AS group_name, principal_group.description, principal_group.self_renew,"
+            + " principal_group.self_renew_mins,"
             + " principal_group.review_enabled, principal_group.audit_enabled, principal_group.delete_protection,"
             + " principal_group.member_expiry_days,"
             + " domain.member_expiry_days AS domain_member_expiry_days"
             + " FROM principal_group JOIN domain ON principal_group.domain_id=domain.domain_id"
-            + " WHERE principal_group.self_serve=true AND principal_group.name LIKE ?"
+            + " WHERE principal_group.self_serve=true"
+            + " AND (principal_group.name LIKE ? OR LOWER(principal_group.description) LIKE ?)"
             + " ORDER BY domain.name, principal_group.name;";
     private static final String SQL_GET_SELF_SERVE_GROUPS_MEMBER = "SELECT domain.name AS domain_name,"
-            + " principal_group.name AS group_name, principal_group.self_renew, principal_group.self_renew_mins,"
+            + " principal_group.name AS group_name, principal_group.description, principal_group.self_renew,"
+            + " principal_group.self_renew_mins,"
             + " principal_group.review_enabled, principal_group.audit_enabled, principal_group.delete_protection,"
             + " principal_group.member_expiry_days,"
             + " domain.member_expiry_days AS domain_member_expiry_days,"
@@ -834,7 +837,8 @@ public class JDBCConnection implements ObjectStoreConnection {
             + " FROM principal_group JOIN domain ON principal_group.domain_id=domain.domain_id"
             + " LEFT JOIN principal_group_member gm ON gm.group_id=principal_group.group_id AND gm.principal_id=?"
             + " LEFT JOIN pending_principal_group_member pgm ON pgm.group_id=principal_group.group_id AND pgm.principal_id=?"
-            + " WHERE principal_group.self_serve=true AND principal_group.name LIKE ?"
+            + " WHERE principal_group.self_serve=true"
+            + " AND (principal_group.name LIKE ? OR LOWER(principal_group.description) LIKE ?)"
             + " AND (gm.principal_id IS NOT NULL OR pgm.principal_id IS NOT NULL)"
             + " ORDER BY domain.name, principal_group.name;";
     private static final String SQL_INSERT_DOMAIN_CONTACT = "INSERT INTO domain_contacts (domain_id, type, name) VALUES (?,?,?);";
@@ -6683,7 +6687,8 @@ public class JDBCConnection implements ObjectStoreConnection {
                 .setSelfRenew(nullIfDefaultValue(rs.getBoolean(JDBCConsts.DB_COLUMN_SELF_RENEW), false))
                 .setSelfRenewMins(nullIfDefaultValue(rs.getInt(JDBCConsts.DB_COLUMN_SELF_RENEW_MINS), 0))
                 .setResourceOwnership(ResourceOwnership.getResourceGroupOwnership(rs.getString(JDBCConsts.DB_COLUMN_RESOURCE_OWNER)))
-                .setPrincipalDomainFilter(saveValue(rs.getString(JDBCConsts.DB_COLUMN_PRINCIPAL_DOMAIN_FILTER)));
+                .setPrincipalDomainFilter(saveValue(rs.getString(JDBCConsts.DB_COLUMN_PRINCIPAL_DOMAIN_FILTER)))
+                .setDescription(saveValue(rs.getString(JDBCConsts.DB_COLUMN_DESCRIPTION)));
         java.sql.Timestamp lastReviewedTime = rs.getTimestamp(JDBCConsts.DB_COLUMN_LAST_REVIEWED_TIME);
         if (lastReviewedTime != null) {
             group.setLastReviewedDate(Timestamp.fromMillis(lastReviewedTime.getTime()));
@@ -6746,6 +6751,7 @@ public class JDBCConnection implements ObjectStoreConnection {
             ps.setInt(15, processInsertValue(group.getSelfRenewMins()));
             ps.setString(16, processInsertValue(group.getPrincipalDomainFilter()));
             ps.setString(17, processInsertValue(group.getNotifyDetails()));
+            ps.setString(18, processInsertValue(group.getDescription()));
             affectedRows = executeUpdate(ps, caller);
         } catch (SQLException ex) {
             throw sqlError(ex, caller);
@@ -6792,7 +6798,8 @@ public class JDBCConnection implements ObjectStoreConnection {
             ps.setInt(13, processInsertValue(group.getSelfRenewMins()));
             ps.setString(14, processInsertValue(group.getPrincipalDomainFilter()));
             ps.setString(15, processInsertValue(group.getNotifyDetails()));
-            ps.setInt(16, groupId);
+            ps.setString(16, processInsertValue(group.getDescription()));
+            ps.setInt(17, groupId);
             affectedRows = executeUpdate(ps, caller);
         } catch (SQLException ex) {
             throw sqlError(ex, caller);
@@ -8642,6 +8649,7 @@ public class JDBCConnection implements ObjectStoreConnection {
         return new SelfServeObject()
                 .setDomainName(rs.getString(JDBCConsts.DB_COLUMN_DOMAIN_NAME))
                 .setName(rs.getString(JDBCConsts.DB_COLUMN_AS_GROUP_NAME))
+                .setDescription(rs.getString(JDBCConsts.DB_COLUMN_DESCRIPTION))
                 .setSelfRenew(rs.getBoolean(JDBCConsts.DB_COLUMN_SELF_RENEW))
                 .setSelfRenewMins(rs.getInt(JDBCConsts.DB_COLUMN_SELF_RENEW_MINS))
                 .setReviewEnabled(rs.getBoolean(JDBCConsts.DB_COLUMN_REVIEW_ENABLED))
@@ -8753,6 +8761,7 @@ public class JDBCConnection implements ObjectStoreConnection {
             ps.setInt(1, principalId);
             ps.setInt(2, principalId);
             ps.setString(3, searchPattern);
+            ps.setString(4, searchPattern);
 
             try (ResultSet rs = executeQuery(ps, caller)) {
                 while (rs.next()) {
@@ -8772,6 +8781,7 @@ public class JDBCConnection implements ObjectStoreConnection {
         List<SelfServeObject> selfServeGroups = new ArrayList<>();
         try (PreparedStatement ps = con.prepareStatement(SQL_GET_SELF_SERVE_GROUPS)) {
             ps.setString(1, searchPattern);
+            ps.setString(2, searchPattern);
 
             try (ResultSet rs = executeQuery(ps, caller)) {
                 while (rs.next()) {

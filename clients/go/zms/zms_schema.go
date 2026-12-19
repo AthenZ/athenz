@@ -590,6 +590,7 @@ func init() {
 	tGroupMeta.Field("resourceOwnership", "ResourceGroupOwnership", true, nil, "ownership information for the group (read-only attribute)")
 	tGroupMeta.Field("principalDomainFilter", "String", true, nil, "membership filtered based on configured principal domains")
 	tGroupMeta.Field("notifyDetails", "String", true, nil, "additional details included in the notifications")
+	tGroupMeta.Field("description", "String", true, nil, "a description of the group")
 	sb.AddType(tGroupMeta.Build())
 
 	tGroup := rdl.NewStructTypeBuilder("GroupMeta", "Group")
@@ -1014,7 +1015,7 @@ func init() {
 	tSelfServeObject.Comment("Details for a self-service role or group that a principal may request access to.")
 	tSelfServeObject.Field("domainName", "DomainName", false, nil, "name of the domain")
 	tSelfServeObject.Field("name", "EntityName", false, nil, "name of the role or group")
-	tSelfServeObject.Field("description", "String", true, nil, "description of the role or group (roles only - groups do not carry a description)")
+	tSelfServeObject.Field("description", "String", true, nil, "description of the role or group")
 	tSelfServeObject.Field("selfRenew", "Bool", true, nil, "flag indicates whether expired members can renew their own membership")
 	tSelfServeObject.Field("selfRenewMins", "Int32", true, nil, "number of minutes members can renew their membership if self renew is enabled")
 	tSelfServeObject.Field("reviewEnabled", "Bool", true, nil, "flag indicates whether membership changes require review and approval")
@@ -3385,9 +3386,9 @@ func init() {
 	sb.AddResource(mGetSelfServeRoles.Build())
 
 	mGetSelfServeGroups := rdl.NewResourceBuilder("SelfServeObjects", "GET", "/selfserve/group")
-	mGetSelfServeGroups.Comment("Fetch all self-service groups across all domains whose name contains the given match string. The match is case-insensitive. If the match string is not specified, then all self-service groups are returned. Any authenticated principal may make this call since self-service groups are, by definition, discoverable and requestable by any user.")
+	mGetSelfServeGroups.Comment("Fetch all self-service groups across all domains whose name or description contains the given match string. The match is case-insensitive. If the match string is not specified, then all self-service groups are returned. Any authenticated principal may make this call since self-service groups are, by definition, discoverable and requestable by any user.")
 	mGetSelfServeGroups.Name("GetSelfServeGroups")
-	mGetSelfServeGroups.Input("matchString", "String", false, "matchString", "", true, nil, "string to match against the group name; if empty all self-service groups are returned")
+	mGetSelfServeGroups.Input("matchString", "String", false, "matchString", "", true, nil, "string to match against the group name or description; if empty all self-service groups are returned")
 	mGetSelfServeGroups.Input("memberOnly", "Bool", false, "memberOnly", "", true, false, "if true, only return groups the calling principal is already a member of or has a pending request for")
 	mGetSelfServeGroups.Auth("", "", true, "")
 	mGetSelfServeGroups.Exception("BAD_REQUEST", "ResourceError", "")

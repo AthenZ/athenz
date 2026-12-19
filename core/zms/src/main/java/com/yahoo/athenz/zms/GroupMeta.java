@@ -65,6 +65,9 @@ public class GroupMeta {
     @RdlOptional
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public String notifyDetails;
+    @RdlOptional
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public String description;
 
     public GroupMeta setSelfServe(Boolean selfServe) {
         this.selfServe = selfServe;
@@ -185,6 +188,13 @@ public class GroupMeta {
     public String getNotifyDetails() {
         return notifyDetails;
     }
+    public GroupMeta setDescription(String description) {
+        this.description = description;
+        return this;
+    }
+    public String getDescription() {
+        return description;
+    }
 
     @Override
     public boolean equals(Object another) {
@@ -242,6 +252,9 @@ public class GroupMeta {
                 return false;
             }
             if (notifyDetails == null ? a.notifyDetails != null : !notifyDetails.equals(a.notifyDetails)) {
+                return false;
+            }
+            if (description == null ? a.description != null : !description.equals(a.description)) {
                 return false;
             }
         }

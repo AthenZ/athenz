@@ -46,4 +46,33 @@ describe('GroupRow', () => {
 
         expect(roleRow).toMatchSnapshot();
     });
+
+    const renderRow = (description) =>
+        renderWithRedux(
+            <table>
+                <tbody>
+                    <GroupRow
+                        details={{
+                            name: 'athens:group.testui',
+                            modified: '2017-08-03T18:44:41.867Z',
+                            description,
+                        }}
+                        domain='domain'
+                        color={colors.row}
+                        idx='50'
+                        timeZone='UTC'
+                    />
+                </tbody>
+            </table>
+        );
+
+    it('should render description icon when group has a description', () => {
+        const { getByTestId } = renderRow('group for testing');
+        expect(getByTestId('description-icon')).toBeInTheDocument();
+    });
+
+    it('should not render description icon without a description', () => {
+        const { queryByTestId } = renderRow(undefined);
+        expect(queryByTestId('description-icon')).toBeNull();
+    });
 });

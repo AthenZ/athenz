@@ -5506,9 +5506,9 @@ public class ZMSResources {
     @GET
     @Path("/selfserve/group")
     @Produces(MediaType.APPLICATION_JSON)
-    @Operation(description = "Fetch all self-service groups across all domains whose name contains the given match string. The match is case-insensitive. If the match string is not specified, then all self-service groups are returned. Any authenticated principal may make this call since self-service groups are, by definition, discoverable and requestable by any user.")
+    @Operation(description = "Fetch all self-service groups across all domains whose name or description contains the given match string. The match is case-insensitive. If the match string is not specified, then all self-service groups are returned. Any authenticated principal may make this call since self-service groups are, by definition, discoverable and requestable by any user.")
     public SelfServeObjects getSelfServeGroups(
-        @Parameter(description = "string to match against the group name; if empty all self-service groups are returned", required = false) @QueryParam("matchString") String matchString,
+        @Parameter(description = "string to match against the group name or description; if empty all self-service groups are returned", required = false) @QueryParam("matchString") String matchString,
         @Parameter(description = "if true, only return groups the calling principal is already a member of or has a pending request for", required = false) @QueryParam("memberOnly") @DefaultValue("false") Boolean memberOnly) {
         int code = ResourceException.OK;
         ResourceContext context = null;
