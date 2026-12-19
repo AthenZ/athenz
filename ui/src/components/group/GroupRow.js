@@ -70,6 +70,15 @@ const MenuDiv = styled.div`
     font-size: 12px;
 `;
 
+const DescriptionButton = styled.button`
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    cursor: pointer;
+    line-height: inherit;
+`;
+
 const LeftSpan = styled.span`
     padding-left: 20px;
 `;
@@ -215,30 +224,32 @@ class GroupRow extends React.Component {
             <Menu
                 placement='bottom-start'
                 trigger={
-                    <span data-testid='description-icon'>
+                    <DescriptionButton
+                        type='button'
+                        data-testid='description-icon'
+                        aria-label={`Group description: ${group.description}. Press to copy to clipboard.`}
+                        onClick={() => {
+                            this.setState({
+                                recentlyCopiedToClipboard: true,
+                            });
+                            setTimeout(
+                                () =>
+                                    this.setState({
+                                        recentlyCopiedToClipboard: false,
+                                    }),
+                                1000
+                            );
+                            navigator.clipboard.writeText(group.description);
+                        }}
+                    >
                         <Icon
                             icon={'information-circle'}
                             color={colors.icons}
                             size={'1.15em'}
                             verticalAlign={'text-bottom'}
                             enableTitle={false}
-                            onClick={() => {
-                                this.setState({
-                                    recentlyCopiedToClipboard: true,
-                                });
-                                setTimeout(
-                                    () =>
-                                        this.setState({
-                                            recentlyCopiedToClipboard: false,
-                                        }),
-                                    1000
-                                );
-                                navigator.clipboard.writeText(
-                                    group.description
-                                );
-                            }}
                         />
-                    </span>
+                    </DescriptionButton>
                 }
             >
                 <MenuDiv>
