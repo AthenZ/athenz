@@ -183,6 +183,7 @@ exports[`GroupTable should render 1`] = `
         >
            a
         </span>
+         
       </td>
       <td
         class="emotion-24 emotion-25"
@@ -392,6 +393,7 @@ exports[`GroupTable should render 1`] = `
         >
            b
         </span>
+         
       </td>
       <td
         class="emotion-24 emotion-25"

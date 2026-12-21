@@ -208,6 +208,7 @@ public class ZMSSelfServeTest {
         selfServeGroup.setSelfRenew(true);
         selfServeGroup.setSelfRenewMins(1440);
         selfServeGroup.setMemberExpiryDays(60);
+        selfServeGroup.setDescription("team for " + MARKER + "-descmatch only");
         zmsImpl.putGroup(ctx, domainName, MARKER + "-team", auditRef, false, null, selfServeGroup);
 
         // a group that is NOT self-service - it must never be returned
@@ -224,13 +225,18 @@ public class ZMSSelfServeTest {
 
         SelfServeObject groupObject = findObject(selfServeObjects, domainName, MARKER + "-team");
         assertNotNull(groupObject);
-        // groups have no description column, so the field is not populated
-        assertNull(groupObject.getDescription());
+        assertEquals(groupObject.getDescription(), "team for " + MARKER + "-descmatch only");
         assertEquals(groupObject.getSelfRenew(), Boolean.TRUE);
         assertEquals(groupObject.getSelfRenewMins(), Integer.valueOf(1440));
         assertEquals(groupObject.getMemberExpiryDays(), Integer.valueOf(60));
         assertNotNull(groupObject.getDomainMemberExpiryDays());
         assertEquals(groupObject.getReviewEnabled(), Boolean.FALSE);
+
+        // a substring that only appears in the description also matches
+
+        SelfServeObjects descMatch = zmsImpl.getSelfServeGroups(rsrcCtx, "DESCMATCH", false);
+        assertTrue(containsObject(descMatch, domainName, MARKER + "-team"));
+        assertFalse(containsObject(descMatch, domainName, MARKER + "-private"));
 
         // a substring with no matches returns an empty list
 

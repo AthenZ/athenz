@@ -21380,6 +21380,52 @@ public class ZMSImplTest {
     }
 
     @Test
+    public void testGroupDescription() {
+
+        ZMSImpl zmsImpl = zmsTestInitializer.getZms();
+        RsrcCtxWrapper ctx = zmsTestInitializer.getMockDomRsrcCtx();
+        final String auditRef = zmsTestInitializer.getAuditRef();
+        final String domainName = "group-description-dom";
+        final String groupName = "group1";
+
+        TopLevelDomain dom = zmsTestInitializer.createTopLevelDomainObject(domainName,
+                "Test Domain", "testOrg", zmsTestInitializer.getAdminUser());
+        zmsImpl.postTopLevelDomain(ctx, auditRef, null, dom);
+
+        Group group = zmsTestInitializer.createGroupObject(domainName, groupName, "user.user1", "user.user2");
+        group.setDescription("initial description");
+        zmsImpl.putGroup(ctx, domainName, groupName, auditRef, false, null, group);
+
+        Group resGroup = zmsImpl.getGroup(ctx, domainName, groupName, false, false);
+        assertEquals(resGroup.getDescription(), "initial description");
+
+        // meta without description leaves the description unchanged
+
+        zmsImpl.putGroupMeta(ctx, domainName, groupName, auditRef, null,
+                new GroupMeta().setMaxMembers(10));
+        resGroup = zmsImpl.getGroup(ctx, domainName, groupName, false, false);
+        assertEquals(resGroup.getDescription(), "initial description");
+        assertEquals(resGroup.getMaxMembers(), Integer.valueOf(10));
+
+        // updating the description
+
+        zmsImpl.putGroupMeta(ctx, domainName, groupName, auditRef, null,
+                new GroupMeta().setDescription("updated description"));
+        resGroup = zmsImpl.getGroup(ctx, domainName, groupName, false, false);
+        assertEquals(resGroup.getDescription(), "updated description");
+        assertEquals(resGroup.getMaxMembers(), Integer.valueOf(10));
+
+        // clearing the description
+
+        zmsImpl.putGroupMeta(ctx, domainName, groupName, auditRef, null,
+                new GroupMeta().setDescription(""));
+        resGroup = zmsImpl.getGroup(ctx, domainName, groupName, false, false);
+        assertTrue(resGroup.getDescription() == null || resGroup.getDescription().isEmpty());
+
+        zmsImpl.deleteTopLevelDomain(ctx, domainName, auditRef, null);
+    }
+
+    @Test
     public void testIsAllowedPutMembershipAccess(){
 
         ZMSImpl zmsImpl = zmsTestInitializer.getZms();
@@ -25505,6 +25551,7 @@ public class ZMSImplTest {
             int index2 = msg.indexOf("{\"name\": \"group1\", \"selfServe\": \"false\", \"memberExpiryDays\": \"null\", "
                     + "\"serviceExpiryDays\": \"null\", \"reviewEnabled\": \"false\", \"notifyRoles\": \"null\", "
                     + "\"notifyDetails\": \"null\", \"userAuthorityFilter\": \"null\", \"userAuthorityExpiration\": \"null\", "
+                    + "\"description\": \"null\", "
                     + "\"deleteProtection\": \"false\", \"lastReviewedDate\": \"null\", \"maxMembers\": \"null\", "
                     + "\"selfRenew\": \"null\", \"selfRenewMins\": \"null\", \"principalDomainFilter\": \"null\", "
                     + "\"deleted-members\": [{\"member\": \"user.jane\", \"approved\": true, \"system-disabled\": 0}], "

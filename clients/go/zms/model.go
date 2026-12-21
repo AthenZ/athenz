@@ -4438,6 +4438,11 @@ type GroupMeta struct {
 	// additional details included in the notifications
 	//
 	NotifyDetails string `json:"notifyDetails" rdl:"optional" yaml:",omitempty"`
+
+	//
+	// a description of the group
+	//
+	Description string `json:"description" rdl:"optional" yaml:",omitempty"`
 }
 
 // NewGroupMeta - creates an initialized GroupMeta instance, returns a pointer to it
@@ -4495,6 +4500,12 @@ func (self *GroupMeta) Validate() error {
 		val := rdl.Validate(ZMSSchema(), "String", self.NotifyDetails)
 		if !val.Valid {
 			return fmt.Errorf("GroupMeta.notifyDetails does not contain a valid String (%v)", val.Error)
+		}
+	}
+	if self.Description != "" {
+		val := rdl.Validate(ZMSSchema(), "String", self.Description)
+		if !val.Valid {
+			return fmt.Errorf("GroupMeta.description does not contain a valid String (%v)", val.Error)
 		}
 	}
 	return nil
@@ -4595,6 +4606,11 @@ type Group struct {
 	NotifyDetails string `json:"notifyDetails" rdl:"optional" yaml:",omitempty"`
 
 	//
+	// a description of the group
+	//
+	Description string `json:"description" rdl:"optional" yaml:",omitempty"`
+
+	//
 	// name of the group
 	//
 	Name ResourceName `json:"name"`
@@ -4670,6 +4686,12 @@ func (self *Group) Validate() error {
 		val := rdl.Validate(ZMSSchema(), "String", self.NotifyDetails)
 		if !val.Valid {
 			return fmt.Errorf("Group.notifyDetails does not contain a valid String (%v)", val.Error)
+		}
+	}
+	if self.Description != "" {
+		val := rdl.Validate(ZMSSchema(), "String", self.Description)
+		if !val.Valid {
+			return fmt.Errorf("Group.description does not contain a valid String (%v)", val.Error)
 		}
 	}
 	if self.Name == "" {
@@ -10126,8 +10148,7 @@ type SelfServeObject struct {
 	Name EntityName `json:"name"`
 
 	//
-	// description of the role or group (roles only - groups do not carry a
-	// description)
+	// description of the role or group
 	//
 	Description string `json:"description" rdl:"optional" yaml:",omitempty"`
 

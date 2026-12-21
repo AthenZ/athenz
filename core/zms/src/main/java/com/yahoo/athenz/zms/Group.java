@@ -65,6 +65,9 @@ public class Group {
     @RdlOptional
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public String notifyDetails;
+    @RdlOptional
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public String description;
     public String name;
     @RdlOptional
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -195,6 +198,13 @@ public class Group {
     public String getNotifyDetails() {
         return notifyDetails;
     }
+    public Group setDescription(String description) {
+        this.description = description;
+        return this;
+    }
+    public String getDescription() {
+        return description;
+    }
     public Group setName(String name) {
         this.name = name;
         return this;
@@ -280,6 +290,9 @@ public class Group {
                 return false;
             }
             if (notifyDetails == null ? a.notifyDetails != null : !notifyDetails.equals(a.notifyDetails)) {
+                return false;
+            }
+            if (description == null ? a.description != null : !description.equals(a.description)) {
                 return false;
             }
             if (name == null ? a.name != null : !name.equals(a.name)) {

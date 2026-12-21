@@ -295,6 +295,8 @@ class SettingTable extends React.Component {
                 this.state.copyCollectionDetails.memberExpiryDays;
             collectionMeta.serviceExpiryDays =
                 this.state.copyCollectionDetails.serviceExpiryDays;
+            collectionMeta.description =
+                this.state.copyCollectionDetails.description;
             collectionMeta.userAuthorityFilter =
                 this.state.copyCollectionDetails.userAuthorityFilter;
             collectionMeta.userAuthorityExpiration =
@@ -753,15 +755,27 @@ class SettingTable extends React.Component {
                 />
             );
 
-        this.props.category === 'role' &&
+        (this.props.category === 'role' || this.props.category === 'group') &&
             rows.push(
                 <StyledSettingRow
                     key={'setting-row-description'}
                     name='description'
-                    label='Role Description'
+                    label={
+                        this.props.category === 'role'
+                            ? 'Role Description'
+                            : 'Group Description'
+                    }
                     type='text'
-                    placeholder='Role Description'
-                    desc='Role Description (Optional)'
+                    placeholder={
+                        this.props.category === 'role'
+                            ? 'Role Description'
+                            : 'Group Description'
+                    }
+                    desc={
+                        this.props.category === 'role'
+                            ? 'Role Description (Optional)'
+                            : 'Group Description (Optional)'
+                    }
                     value={this.state.copyCollectionDetails.description}
                     onValueChange={this.onValueChange}
                     _csrf={this.props._csrf}

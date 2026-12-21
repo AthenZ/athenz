@@ -1395,6 +1395,10 @@ func (cli Zms) EvalCommand(params []string) (*string, error) {
 			if argc == 2 {
 				return cli.SetGroupNotifyRoles(dn, args[0], args[1])
 			}
+		case "set-group-description":
+			if argc == 2 {
+				return cli.SetGroupDescription(dn, args[0], args[1])
+			}
 		case "set-group-notify-details":
 			if argc == 2 {
 				return cli.SetGroupNotifyDetails(dn, args[0], args[1])
@@ -3770,6 +3774,17 @@ func (cli Zms) HelpSpecificCommand(interactive bool, cmd string) string {
 		buf.WriteString("   rolename : comma separated listed of rolenames to notify for review\n")
 		buf.WriteString(" examples:\n")
 		buf.WriteString("   " + domainExample + " set-group-notify-roles writers coretech:role.writers-admin,coretech.prod:role.admin\n")
+	case "set-group-description":
+		buf.WriteString(" syntax:\n")
+		buf.WriteString("   " + domainParam + " set-group-description group \"description\"\n")
+		buf.WriteString(" parameters:\n")
+		if !interactive {
+			buf.WriteString("   domain  : name of the domain being updated\n")
+		}
+		buf.WriteString("   group       : name of the group to be modified\n")
+		buf.WriteString("   description : group description\n")
+		buf.WriteString(" examples:\n")
+		buf.WriteString("   " + domainExample + " set-group-description writers \"contains our hockey writers\"\n")
 	case "set-group-notify-details":
 		buf.WriteString(" syntax:\n")
 		buf.WriteString("   " + domainParam + " set-group-notify-details group notify-details\n")
@@ -4193,6 +4208,7 @@ func (cli Zms) HelpListCommand() string {
 	buf.WriteString("   set-group-member-expiry-days group user-member-expiry-days\n")
 	buf.WriteString("   set-group-service-expiry-days group service-member-expiry-days\n")
 	buf.WriteString("   set-group-notify-roles group rolename[,rolename...]\n")
+	buf.WriteString("   set-group-description group \"description\"\n")
 	buf.WriteString("   set-group-notify-details group \"notification details\"\n")
 	buf.WriteString("   set-group-user-authority-filter group attribute[,attribute...]\n")
 	buf.WriteString("   set-group-user-authority-expiration group attribute\n")

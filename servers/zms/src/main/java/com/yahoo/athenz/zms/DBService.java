@@ -1193,6 +1193,9 @@ public class DBService implements RolesProvider, DomainProvider {
         if (templateGroup.getNotifyDetails() == null) {
             templateGroup.setNotifyDetails(originalGroup.getNotifyDetails());
         }
+        if (templateGroup.getDescription() == null) {
+            templateGroup.setDescription(originalGroup.getDescription());
+        }
         if (templateGroup.getUserAuthorityFilter() == null) {
             templateGroup.setUserAuthorityFilter(originalGroup.getUserAuthorityFilter());
         }
@@ -6796,6 +6799,7 @@ public class DBService implements RolesProvider, DomainProvider {
                 .setSelfRenewMins(group.getSelfRenewMins())
                 .setSelfRenew(group.getSelfRenew())
                 .setMaxMembers(group.getMaxMembers())
+                .setDescription(group.getDescription())
                 .setPrincipalDomainFilter(group.getPrincipalDomainFilter());
 
         List<GroupMember> groupMembers = group.getGroupMembers();
@@ -7794,6 +7798,7 @@ public class DBService implements RolesProvider, DomainProvider {
                 .append("\", \"notifyDetails\": \"").append(group.getNotifyDetails())
                 .append("\", \"userAuthorityFilter\": \"").append(group.getUserAuthorityFilter())
                 .append("\", \"userAuthorityExpiration\": \"").append(group.getUserAuthorityExpiration())
+                .append("\", \"description\": \"").append(group.getDescription())
                 .append("\", \"deleteProtection\": \"").append(group.getDeleteProtection())
                 .append("\", \"lastReviewedDate\": \"").append(group.getLastReviewedDate())
                 .append("\", \"maxMembers\": \"").append(group.getMaxMembers())
@@ -8085,7 +8090,8 @@ public class DBService implements RolesProvider, DomainProvider {
                         .setDeleteProtection(originalGroup.getDeleteProtection())
                         .setMaxMembers(originalGroup.getMaxMembers())
                         .setSelfRenew(originalGroup.getSelfRenew())
-                        .setSelfRenewMins(originalGroup.getSelfRenewMins());
+                        .setSelfRenewMins(originalGroup.getSelfRenewMins())
+                        .setDescription(originalGroup.getDescription());
 
                 // then we're going to apply the updated fields
                 // from the given object
@@ -8395,6 +8401,9 @@ public class DBService implements RolesProvider, DomainProvider {
         if (meta.getPrincipalDomainFilter() != null) {
             group.setPrincipalDomainFilter(meta.getPrincipalDomainFilter());
         }
+        if (meta.getDescription() != null) {
+            group.setDescription(meta.getDescription());
+        }
         group.setLastReviewedDate(objectLastReviewDate(meta.getLastReviewedDate(),
                 group.getLastReviewedDate(), false, caller));
     }
@@ -8433,6 +8442,7 @@ public class DBService implements RolesProvider, DomainProvider {
                         .setMaxMembers(originalGroup.getMaxMembers())
                         .setSelfRenew(originalGroup.getSelfRenew())
                         .setSelfRenewMins(originalGroup.getSelfRenewMins())
+                        .setDescription(originalGroup.getDescription())
                         .setPrincipalDomainFilter(originalGroup.getPrincipalDomainFilter());
 
                 // then we're going to apply the updated fields

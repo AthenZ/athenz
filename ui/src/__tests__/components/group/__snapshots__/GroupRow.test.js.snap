@@ -50,6 +50,7 @@ exports[`GroupRow should render 1`] = `
     >
        testui
     </span>
+     
   </td>
   <td
     class="emotion-2 emotion-3"

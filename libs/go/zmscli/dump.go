@@ -63,6 +63,14 @@ func dumpStringValue(buf *bytes.Buffer, indent, label, value string) {
 	}
 }
 
+// dumpQuotedStringValue writes a free-form string as a double-quoted scalar so
+// that characters such as ':' or values such as 'true' round-trip as strings
+func dumpQuotedStringValue(buf *bytes.Buffer, indent, label, value string) {
+	if value != "" {
+		dumpStringValue(buf, indent, label, strconv.Quote(value))
+	}
+}
+
 func dumpInt32Value(buf *bytes.Buffer, indent, label string, value *int32) {
 	if value != nil {
 		intValue := int(*value)
@@ -251,6 +259,7 @@ func (cli Zms) dumpGroup(buf *bytes.Buffer, group zms.Group, auditLog bool, inde
 	dumpStringValue(buf, indent2, "notify_roles", group.NotifyRoles)
 	dumpStringValue(buf, indent2, "user_authority_filter", group.UserAuthorityFilter)
 	dumpStringValue(buf, indent2, "user_authority_expiration", group.UserAuthorityExpiration)
+	dumpQuotedStringValue(buf, indent2, "description", group.Description)
 	if group.GroupMembers != nil && len(group.GroupMembers) > 0 {
 		buf.WriteString(indent2)
 		buf.WriteString("members:\n")
