@@ -24,38 +24,41 @@ opt-in feature. The work is split into two PRs:
 |---|---|---|
 | Scope | **Publish** ZTS public keys from `sys.auth.zts` in ZMS | **Sign** with private keys that can change at runtime |
 | Result | Publishing/retiring a public key is a ZMS-only operation | ZTS picks up a new private key without restart |
-| Opt-in | `athenz.zts.jwk_source=sys_auth` | key provider / reload setting (TBD) |
+| Opt-in | `athenz.zts.jwk_source=sys_auth` | dynamic signing key id config (names TBD) |
 
 **Backward compatibility is a hard requirement for both PRs:** a deployment that does not
 opt in must see no behavior change.
 
-## 2. Key lifecycle and key id convention
+## 2. Key lifecycle
 
-### 2.1 Key id convention (operator convention)
+### 2.1 Key ids
 
-Rotated keys are published to `sys.auth.zts` with the activation (not-before) time encoded in
-the key id, as `<alg>-<YYYYMMDDhhmm>` in UTC (alg is `rsa`, `ec`, later an ML-DSA name).
+Key ids are opaque; ZTS does not parse them. Requirements:
 
-- Lowercase `[a-z0-9-]` only. Key ids are lowercased in ZTS caches
+- Unique per algorithm and never reused for a different key.
+- Distinct across the active algorithms (RSA, EC, later ML-DSA) in `sys_auth` mode (§4.4).
+- Lowercase `[a-z0-9-]` recommended. Key ids are lowercased in ZTS caches
   (`DataStore.generateServiceKeyName`) and appear in role tokens (`k=`), JWT `kid` headers and
   ZPE key maps.
-- Encode the **activation** time, not the publish time. The publisher picks the lead time;
-  signers only check `now >= nbf`.
-- PR 1 does not parse key ids: it publishes whatever ids are in `sys.auth.zts`. Only the
-  opt-in key provider in PR 2 parses them. Ids that don't match the pattern (e.g. a bootstrap
-  key `0`) are never chosen as rotated keys.
+
+An earlier draft encoded the activation time in the key id and had each ZTS switch keys on its
+own clock. It was replaced by explicit, config-driven activation (§5.3): rollback is a config
+change, there is no dependence on host clocks or an id naming scheme, and the operator
+controls exactly when signing moves to a new key.
 
 ### 2.2 Lifecycle
 
-For a key with activation time T:
-
-| Step | When |
-|---|---|
-| Publish public key to `sys.auth.zts` | ≤ T − max(JWKS lead time, ZPE lead time) (§2.3) |
-| ZTS starts signing with it (PR 2) | T |
-| Remove public key from `sys.auth.zts` | ≥ T_next + longest validity of anything it signed (access/ID/role token max lifetime, signed policy expiry) + client cache TTL |
+| Step | Who | When |
+|---|---|---|
+| 1. Add the new private key to the ZTS private key store | rotation process | any time |
+| 2. Register its public key, same key id, in `sys.auth.zts` | rotation process | with step 1 |
+| 3. Validators pick up the new public key | JWKS / SIA / ZPE | lead time (§2.3) |
+| 4. Update the dynamic signing key id config to the new id | rotation process | ≥ step 2 + lead time |
+| 5. Each ZTS verifies and switches (§5.3) | ZTS | next config check |
+| 6. Remove the old public key from `sys.auth.zts` (and the old private key) | rotation process | ≥ step 5 on all hosts + longest validity of anything the old key signed (access/ID/role token max lifetime, signed policy expiry) + client cache TTL |
 
 With daily rotation and multi-day token lifetimes, several keys are published at once.
+Rollback before step 6: set the config back to the old key id.
 
 ### 2.3 Propagation lead times
 
@@ -70,6 +73,9 @@ With daily rotation and multi-day token lifetimes, several keys are published at
   Only source 2 sees rotated keys. Go SIA always requests `athenzJWK` on register/refresh
   (`libs/go/sia/agent/agent.go:356`) and ZTS fills it in `ZTSImpl.fillAthenzJWKConfig`.
   Lead time = ZTS domain refresh + SIA refresh interval + 30 minutes + margin.
+- ZTS cannot verify that validators have fetched a key: a key being present in its
+  `DataStore` only proves this ZTS instance synced it. Waiting out the lead time between
+  steps 2 and 4 is the rotation process's responsibility.
 - ZPE never removes keys from its map: a retired key stays trusted by a ZPE client until that
   process restarts. Retirement is not revocation.
 
@@ -243,18 +249,40 @@ About 65 upstream test references use the `protected` key fields directly.
 - **`KeyProvider`** that answers "current signing key(s)", used for every reference above.
   - Default implementation returns the static startup keys: no behavior change, no new
     threads.
-  - Opt-in implementation reloads from the `PrivateKeyStore`, parses the §2.1 key id
-    convention and picks, per algorithm, the newest key with `nbf <= now`. Each ZTS instance
-    decides independently from the same rule (fleet converges within clock skew).
+  - Opt-in implementation is driven by **dynamic config** (`CONFIG_MANAGER`, same mechanism as
+    `DynamicConfigLong` / `DynamicConfigBoolean` already used in `ZTSImpl`): one signing key id
+    property per algorithm (EC, RSA, later ML-DSA; names TBD). Unset means "use the startup
+    key", so the feature is off unless configured.
+- **Activation flow.** Periodically (or on config change), for each algorithm whose configured
+  key id differs from the current signing key id:
+  1. Load that exact key from the private key store (see below). Missing → keep current key.
+  2. Derive its public key (`Crypto.extractPublicKey`) and check that `sys.auth.zts` in the
+     `DataStore` has an entry with **the same id and the same key** (JWK comparison, like
+     `DataStore.isSamePublicKey`). An id match alone is not enough: a wrong key published under
+     the right id would otherwise be activated.
+  3. Check the new key ids are distinct across algorithms.
+  4. Only then swap. On any failure: keep signing with the current key, ERROR log + metric,
+     retry on the next check.
+- **Private key store by id.** `PrivateKeyStore.getPrivateKey(service, host, region, algorithm)`
+  has no key id parameter; the store decides which key it returns. Add a default method such as
+  `getPrivateKey(service, host, region, algorithm, keyId)` (default returns `null`, so existing
+  stores are unaffected) and implement it in the stores used for rotation.
+- **Startup.** `loadServicePrivateKey()` runs before the `DataStore` has `sys.auth`, so the
+  §5.3 check can't run yet. Start with the startup keys (as today), then run the activation
+  check once after `dataStore.init()` before serving traffic. Open question §7.2 covers whether
+  to instead trust the configured id at startup.
+- Config reaching hosts at different times is fine: both keys are published during the overlap,
+  and the §4.4 guard keeps publishing any key a host still signs with even if it was already
+  removed from `sys.auth.zts`.
 - Hold the current keys in one `AtomicReference` to an immutable {RSA, EC, orig} snapshot.
   Swap only on a complete, valid set (`PrivateKeyStore` implementations such as
   `NormalizingK8sSecretPrivateKeyStore` return `null` on errors).
 - **Keep `DataStore` in sync:** on every swap call
   `dataStore.setZtsSigningPublicKeys(getSigningPublicKeys())` (validate distinct key ids before
   swapping — it throws on duplicates in `sys_auth` mode). It already forces a rebuild
-  (§4.4), so a key ZTS stopped using is no longer published by the guard. Only swap to a key
-  whose public key is already in `sys.auth.zts` (§5.5); otherwise the guard publishes it, but
-  validators haven't had the lead time to fetch it.
+  (§4.4), so a key ZTS stopped using is no longer published by the guard. The activation check
+  above guarantees the new key is already in `sys.auth.zts`; the guard would otherwise publish
+  it, but validators wouldn't have had the lead time to fetch it.
 - Keep the old constructors and builder overloads; add accessors for the protected fields used
   by tests.
 - **`InstanceZTSProvider.setPrivateKey`** (`InstanceZTSProvider.java:157-163`) writes `keyId`,
@@ -284,8 +312,10 @@ About 65 upstream test references use the `protected` key fields directly.
 
 ### 5.5 Activation contract
 
-A key is only used once `now >= nbf` from its key id, and the publisher must have published
-its public key at least the lead time in §2.3 before `nbf`.
+ZTS switches to a key only when (a) the dynamic config names it, (b) the private key store
+returns it by that id, and (c) `sys.auth.zts` publishes the same public key under that id. The
+rotation process must not update the config until at least the lead time in §2.3 after
+publishing the public key.
 
 ---
 
@@ -299,7 +329,7 @@ its public key at least the lead time in §2.3 before `nbf`.
 
 1. Should the PR 1 rebuild also run on a timer? Domain updates are probably enough since
    `sys.auth` changes propagate via the normal sync.
-2. PR 2 property names and whether reload is a `KeyProvider` factory class or a flag on the
-   existing `PrivateKeyStore`.
+2. PR 2: dynamic config property names; check interval; at startup, start with the startup
+   keys and switch after `init()` (current plan) or trust the configured key id immediately?
 3. Should role-token/policy signing get its own key setting so JWT-only rotation is explicit in
    config?
