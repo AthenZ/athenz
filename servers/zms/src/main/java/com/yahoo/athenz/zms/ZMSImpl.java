@@ -9144,11 +9144,12 @@ public class ZMSImpl implements Authorizer, KeyStore, ZMSHandler {
         // all the service names are valid
 
         List<String> services = null;
-        if (authorizedServices != null && !authorizedServices.isEmpty()) {
-            services = Arrays.asList(authorizedServices.split(","));
+        if (authorizedServices != null) {
+            // Preserve trailing empty names so every supplied service is validated.
+            services = Arrays.asList(authorizedServices.split(",", -1));
             AuthorizedServices configuredServices = authorizedServicesManager.getAuthorizedServices();
             for (String service : services) {
-                if (!configuredServices.contains(service)) {
+                if (service.isEmpty() || !configuredServices.contains(service)) {
                     throw ZMSUtils.unauthorizedError("getUserToken: Service " + service + " is not authorized in ZMS", caller);
                 }
             }
@@ -9168,7 +9169,7 @@ public class ZMSImpl implements Authorizer, KeyStore, ZMSHandler {
         // set our standard CORS headers in our response if we're processing
         // a get user token for an authorized service
 
-        if (services != null)  {
+        if (services != null && !services.isEmpty()) {
             setStandardCORSHeaders(ctx);
         }
 
@@ -9189,10 +9190,10 @@ public class ZMSImpl implements Authorizer, KeyStore, ZMSHandler {
 
         // verify that all specified services are valid
 
-        String[] services = authorizedServices.split(",");
+        String[] services = authorizedServices.split(",", -1);
         AuthorizedServices configuredServices = authorizedServicesManager.getAuthorizedServices();
         for (String service : services) {
-            if (!configuredServices.contains(service)) {
+            if (service.isEmpty() || !configuredServices.contains(service)) {
                 throw ZMSUtils.requestError("optionsUserToken: Service " + service + " is not authorized in ZMS", caller);
             }
         }
