@@ -25,6 +25,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -531,6 +533,106 @@ func TestUpdateSSHConfigFile(test *testing.T) {
 				test.Errorf("%s: invalid value returned - expected: %v, received %v", tt.name, tt.result, string(data))
 			}
 		})
+	}
+}
+
+func TestActivateSSHCert(test *testing.T) {
+	notFound := fmt.Errorf("unit not found")
+	tests := []struct {
+		name        string
+		configData  string
+		checkErr    error
+		unitErrs    map[string]error
+		expectCalls []string
+		expectErr   bool
+	}{
+		{"renewal-reloads", "PermitTunnel no\nHostCertificate %s\n", nil, nil, []string{"reload sshd"}, false},
+		{"first-add-restarts", "PermitTunnel no\n", nil, nil, []string{"restart sshd"}, false},
+		{"renewal-check-fails", "HostCertificate %s\n", fmt.Errorf("bad config"), nil, nil, true},
+		{"first-add-check-fails", "PermitTunnel no\n", fmt.Errorf("bad config"), nil, nil, true},
+		{"renewal-debian-fallback", "HostCertificate %s\n", nil, map[string]error{"sshd": notFound}, []string{"reload sshd", "reload ssh"}, false},
+		{"first-add-debian-fallback", "PermitTunnel no\n", nil, map[string]error{"sshd": notFound}, []string{"restart sshd", "restart ssh"}, false},
+		{"renewal-all-units-fail", "HostCertificate %s\n", nil, map[string]error{"sshd": notFound, "ssh": notFound}, []string{"reload sshd", "reload ssh"}, true},
+	}
+	for _, tt := range tests {
+		test.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			certFile := filepath.Join(dir, "ssh_host_ecdsa_key-cert.pub")
+			configFile := filepath.Join(dir, "sshd_config")
+			configData := tt.configData
+			if strings.Contains(configData, "%s") {
+				configData = fmt.Sprintf(configData, certFile)
+			}
+			if err := os.WriteFile(configFile, []byte(configData), 0644); err != nil {
+				t.Fatalf("unable to write config file: %v", err)
+			}
+
+			var checkedFiles []string
+			var calls []string
+			origCheck, origSystemctl := sshdConfigCheck, sshdSystemctl
+			sshdConfigCheck = func(f string) error { checkedFiles = append(checkedFiles, f); return tt.checkErr }
+			sshdSystemctl = func(action, unit string) error {
+				calls = append(calls, action+" "+unit)
+				return tt.unitErrs[unit]
+			}
+			defer func() { sshdConfigCheck, sshdSystemctl = origCheck, origSystemctl }()
+
+			err := activateSSHCert(certFile, configFile)
+			if (err != nil) != tt.expectErr {
+				t.Errorf("error: expected %v, received %v", tt.expectErr, err)
+			}
+			assert.Equal(t, []string{configFile}, checkedFiles, "the managed config file must be the one tested")
+			assert.Equal(t, tt.expectCalls, calls)
+		})
+	}
+}
+
+func TestActivateSSHCertNoConfigFile(test *testing.T) {
+	tests := []struct {
+		name        string
+		checkErr    error
+		expectCalls []string
+		expectErr   bool
+	}{
+		{"reloads", nil, []string{"reload sshd"}, false},
+		{"check-fails", fmt.Errorf("bad config"), nil, true},
+	}
+	for _, tt := range tests {
+		test.Run(tt.name, func(t *testing.T) {
+			var checkedFiles []string
+			var calls []string
+			origCheck, origSystemctl := sshdConfigCheck, sshdSystemctl
+			sshdConfigCheck = func(f string) error { checkedFiles = append(checkedFiles, f); return tt.checkErr }
+			sshdSystemctl = func(action, unit string) error { calls = append(calls, action+" "+unit); return nil }
+			defer func() { sshdConfigCheck, sshdSystemctl = origCheck, origSystemctl }()
+
+			err := activateSSHCert("/etc/ssh/ssh_host_ecdsa_key-cert.pub", "")
+			if (err != nil) != tt.expectErr {
+				t.Errorf("error: expected %v, received %v", tt.expectErr, err)
+			}
+			assert.Equal(t, []string{""}, checkedFiles, "the default config must be tested")
+			assert.Equal(t, tt.expectCalls, calls)
+		})
+	}
+}
+
+func TestRunCommandTimeout(test *testing.T) {
+	origTimeout := sshdCommandTimeout
+	sshdCommandTimeout = 100 * time.Millisecond
+	defer func() { sshdCommandTimeout = origTimeout }()
+
+	start := time.Now()
+	_, err := runCommand("sleep", "5")
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		test.Errorf("expected a timeout error, received %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		test.Errorf("command was not stopped at the timeout")
+	}
+
+	out, err := runCommand("echo", "ok")
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		test.Errorf("expected ok output, received %q, %v", string(out), err)
 	}
 }
 
