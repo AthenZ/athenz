@@ -7914,6 +7914,11 @@ public class ZMSImpl implements Authorizer, KeyStore, ZMSHandler {
         verifyAuthorizedServiceIdentitySystemMetaOperation(principal, domainName, serviceName, attribute, meta, caller);
         verifyAuthorizedServiceOperation(principal.getAuthorizedService(), caller);
 
+        if (ZMSConsts.SYSTEM_META_PROVIDER_ENDPOINT.equals(attribute)
+                && !verifyProviderEndpoint(meta.getProviderEndpoint())) {
+            throw ZMSUtils.requestError("putServiceIdentitySystemMeta: Invalid provider endpoint", caller);
+        }
+
         if (LOG.isDebugEnabled()) {
             LOG.debug("putServiceIdentitySystemMeta: name={}, service={} attribute={}, meta={}",
                     domainName, serviceName, attribute, meta);
