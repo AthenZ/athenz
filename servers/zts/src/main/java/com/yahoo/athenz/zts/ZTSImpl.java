@@ -417,7 +417,7 @@ public class ZTSImpl implements ZTSHandler {
         instanceProviderManager = new InstanceProviderManager(dataStore,
                 ZTSUtils.getAthenzServerSSLContext(privateKeyStore),
                 ZTSUtils.getAthenzProviderClientSSLContext(privateKeyStore),
-                getServerPrivateKey(keyAlgoForInstanceProviders), dataStore, authorizer, this);
+                getServerPrivateKey(keyAlgoForInstanceProviders), dataStore, authorizer, this::issueExternalCredentials);
 
         // make sure to set the keystore for any instance that requires it
 
@@ -6726,6 +6726,14 @@ public class ZTSImpl implements ZTSHandler {
     public ExternalCredentialsResponse postExternalCredentialsRequest(ResourceContext ctx, String provider,
             String domainName, ExternalCredentialsRequest extCredsRequest) {
 
+        validateRequest(ctx.request(), getPrincipalDomain(ctx), ctx.getApiName());
+        return issueExternalCredentials(ctx, provider, domainName, extCredsRequest);
+    }
+
+    // Instance providers also call this logic in-process, without a servlet request.
+    ExternalCredentialsResponse issueExternalCredentials(ResourceContext ctx, String provider,
+            String domainName, ExternalCredentialsRequest extCredsRequest) {
+
         final String caller = ctx.getApiName();
         final String principalDomain = logPrincipalAndGetDomain(ctx);
         if (externalPdpProcessor != null) {
@@ -7146,6 +7154,8 @@ public class ZTSImpl implements ZTSHandler {
                     caller, userDomain, userDomain);
         }
 
+        validateRequest(ctx.request(), userDomain, caller);
+
         // make sure we have a user authority configured
 
         if (userAuthority == null || userCertProvider == null) {
@@ -7241,6 +7251,8 @@ public class ZTSImpl implements ZTSHandler {
             throw requestError("Server in Maintenance Read-Only mode. Please try your request later",
                     caller, userDomain, userDomain);
         }
+
+        validateRequest(ctx.request(), userDomain, caller);
 
         if (externalMemberCertProvider == null) {
             throw requestError("External member certificate configuration is not set",
