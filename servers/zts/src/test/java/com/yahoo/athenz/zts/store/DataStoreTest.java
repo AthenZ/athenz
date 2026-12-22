@@ -4305,6 +4305,41 @@ public class DataStoreTest {
         }
     }
 
+    private static String unrecognizedCurvePublicKey() throws Exception {
+
+        // secp256r1 with a different generator does not match any named curve
+
+        org.bouncycastle.asn1.x9.X9ECParameters params = org.bouncycastle.asn1.x9.ECNamedCurveTable.getByName("secp256r1");
+        org.bouncycastle.jce.spec.ECParameterSpec spec = new org.bouncycastle.jce.spec.ECParameterSpec(
+                params.getCurve(), params.getG().twice().normalize(), params.getN(), params.getH());
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", new BouncyCastleProvider());
+        generator.initialize(spec);
+        return encodePublicKey(generator.generateKeyPair().getPublic());
+    }
+
+    @Test
+    public void testGetJWKUnrecognizedCurve() throws Exception {
+        DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);
+        final String pemKey = unrecognizedCurvePublicKey();
+
+        // the key itself is valid, only its curve is not recognized
+
+        assertNotNull(Crypto.loadPublicKey(Crypto.ybase64DecodeString(pemKey)));
+        assertNull(store.getCurveName(org.bouncycastle.jcajce.provider.asymmetric.util.EC5Util.convertSpec(
+                ((java.security.interfaces.ECPublicKey) Crypto.loadPublicKey(Crypto.ybase64DecodeString(pemKey))).getParams()), true));
+        assertNull(store.getJWK(pemKey, "ec-custom", true));
+        assertNull(store.getJWK(pemKey, "ec-custom", false));
+    }
+
+    @Test
+    public void testZtsJwkFromSysAuthUnrecognizedCurveSkipped() throws Exception {
+        DataStore store = createSysAuthJwkStore();
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("ec-custom", unrecognizedCurvePublicKey())));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1"));
+        assertEquals(kids(store.getZtsJWKList(Boolean.TRUE)), Set.of("k1"));
+    }
+
     @Test
     public void testGetJWKRSAKeySizes() throws Exception {
         DataStore store = new DataStore(Mockito.mock(ChangeLogStore.class), null, ztsMetric);

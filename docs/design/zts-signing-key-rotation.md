@@ -138,7 +138,10 @@ keys in `athenz.conf` could never be retired. Documented in `servers/zts/conf/zt
 - **Version.** Each successful rebuild increments `DataStore.getZtsJwkVersion()`.
 - **Conversion.** `DataStore.buildJwkLists` (shared with ZMS JWK loading) converts each key to
   rfc and non-rfc JWKs via `getJWK`. Keys that can't be converted are skipped with a WARN
-  naming the kid. `getJWK` supports RSA and EC only.
+  naming the kid. `getJWK` supports RSA and EC only, and returns `null` for an EC key whose
+  curve matches no named curve: such a JWK would have no `crv`, and Nimbus rejects the whole
+  key set because of one invalid entry (ZMS accepts any key that parses). EC keys on named
+  curves without an RFC name (e.g. `brainpoolP256r1`) are still published with that name.
 - **Swap by reference.** `ztsJWKList` / `ztsJWKListStrictRFC` are `volatile` and replaced with
   new `JWKList` objects on each rebuild (also in `loadZtsJwk`); the shared instances are never
   mutated. Each request reads one list, so no paired-generation structure is needed.

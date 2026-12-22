@@ -912,13 +912,21 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
                 jwk.setE(new String(encoder.encode(Crypto.toIntegerBytes(rsaPublicKey.getPublicExponent(), rfc))));
                 break;
             case ZTSConsts.ECDSA:
+                final ECPublicKey ecPublicKey = (ECPublicKey) publicKey;
+                final org.bouncycastle.jce.spec.ECParameterSpec ecSpec = EC5Util.convertSpec(ecPublicKey.getParams());
+                final String rfcCurveName = getCurveName(ecSpec, true);
+
+                // a jwk without crv is invalid and jwks parsers (e.g. nimbus) reject
+                // the whole key set because of it, so we skip such keys
+
+                if (rfcCurveName == null) {
+                    LOGGER.warn("Unrecognized curve for EC public key id: {}", keyId);
+                    return null;
+                }
                 jwk = new JWK();
                 jwk.setKid(keyId);
                 jwk.setUse("sig");
                 jwk.setKty("EC");
-                final ECPublicKey ecPublicKey = (ECPublicKey) publicKey;
-                final org.bouncycastle.jce.spec.ECParameterSpec ecSpec = EC5Util.convertSpec(ecPublicKey.getParams());
-                final String rfcCurveName = getCurveName(ecSpec, true);
                 jwk.setAlg(Crypto.getECJwsAlgorithm(rfcCurveName));
                 final ECPoint ecPoint = ecPublicKey.getW();
                 final int coordinateSize = (ecPublicKey.getParams().getCurve().getField().getFieldSize() + 7) / 8;
