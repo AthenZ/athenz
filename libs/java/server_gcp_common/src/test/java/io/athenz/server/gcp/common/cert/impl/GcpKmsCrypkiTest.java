@@ -17,6 +17,7 @@ package io.athenz.server.gcp.common.cert.impl;
 
 import com.google.cloud.kms.v1.AsymmetricSignRequest;
 import com.google.cloud.kms.v1.AsymmetricSignResponse;
+import com.google.cloud.kms.v1.CryptoKeyVersion;
 import com.google.cloud.kms.v1.GetPublicKeyRequest;
 import com.google.cloud.kms.v1.KeyManagementServiceClient;
 import com.google.cloud.kms.v1.PublicKey;
@@ -178,5 +179,45 @@ public class GcpKmsCrypkiTest {
         expectThrows(CrypkiException.class, () -> client.sign(versionedKey,
                 new byte[]{1}, "SHA256withRSA"));
         new GcpKmsClient(grpc);
+    }
+
+    @Test
+    public void testSigningAlgorithmDerivedFromKey() {
+        KeyManagementServiceClient grpc = Mockito.mock(KeyManagementServiceClient.class);
+        final String key = "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1";
+        Mockito.when(grpc.getPublicKey(Mockito.any(GetPublicKeyRequest.class)))
+                .thenReturn(PublicKey.newBuilder().setAlgorithm(
+                        CryptoKeyVersion.CryptoKeyVersionAlgorithm.EC_SIGN_P384_SHA384).build());
+        GcpKmsClient client = new GcpKmsClient(grpc);
+        assertEquals(client.getSigningAlgorithm(key), "SHA384withECDSA");
+        assertEquals(client.getSigningAlgorithm(key), "SHA384withECDSA");
+        Mockito.verify(grpc, Mockito.times(1)).getPublicKey(Mockito.any(GetPublicKeyRequest.class));
+
+        Mockito.when(grpc.getPublicKey(Mockito.any(GetPublicKeyRequest.class)))
+                .thenReturn(PublicKey.newBuilder().setAlgorithm(
+                        CryptoKeyVersion.CryptoKeyVersionAlgorithm.EC_SIGN_ED25519).build());
+        expectThrows(CrypkiException.class, () -> client.getSigningAlgorithm(key + "2"));
+        Mockito.when(grpc.getPublicKey(Mockito.any(GetPublicKeyRequest.class)))
+                .thenThrow(new RuntimeException("denied"));
+        expectThrows(CrypkiException.class, () -> client.getSigningAlgorithm(key + "3"));
+    }
+
+    @Test
+    public void testJcaAlgorithmMapping() {
+        assertEquals(GcpKmsClient.jcaAlgorithm("RSA_SIGN_PKCS1_2048_SHA256"), "SHA256withRSA");
+        assertEquals(GcpKmsClient.jcaAlgorithm("RSA_SIGN_PKCS1_3072_SHA256"), "SHA256withRSA");
+        assertEquals(GcpKmsClient.jcaAlgorithm("RSA_SIGN_PKCS1_4096_SHA256"), "SHA256withRSA");
+        assertEquals(GcpKmsClient.jcaAlgorithm("RSA_SIGN_PKCS1_4096_SHA512"), "SHA512withRSA");
+        assertEquals(GcpKmsClient.jcaAlgorithm("RSA_SIGN_PSS_2048_SHA256"), "SHA256withRSAandMGF1");
+        assertEquals(GcpKmsClient.jcaAlgorithm("RSA_SIGN_PSS_3072_SHA256"), "SHA256withRSAandMGF1");
+        assertEquals(GcpKmsClient.jcaAlgorithm("RSA_SIGN_PSS_4096_SHA256"), "SHA256withRSAandMGF1");
+        assertEquals(GcpKmsClient.jcaAlgorithm("RSA_SIGN_PSS_4096_SHA512"), "SHA512withRSAandMGF1");
+        assertEquals(GcpKmsClient.jcaAlgorithm("EC_SIGN_P256_SHA256"), "SHA256withECDSA");
+        assertEquals(GcpKmsClient.jcaAlgorithm("EC_SIGN_SECP256K1_SHA256"), "SHA256withECDSA");
+        assertEquals(GcpKmsClient.jcaAlgorithm("EC_SIGN_P384_SHA384"), "SHA384withECDSA");
+        expectThrows(CrypkiException.class, () -> GcpKmsClient.jcaAlgorithm("RSA_SIGN_RAW_PKCS1_2048"));
+        for (String alg : new String[]{"SHA256withRSAandMGF1", "SHA512withRSAandMGF1", "SHA384withECDSA"}) {
+            assertNotNull(new org.bouncycastle.operator.DefaultSignatureAlgorithmIdentifierFinder().find(alg));
+        }
     }
 }

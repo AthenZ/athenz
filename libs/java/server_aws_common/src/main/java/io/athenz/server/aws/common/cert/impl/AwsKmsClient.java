@@ -32,6 +32,7 @@ import java.security.cert.X509Certificate;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -41,6 +42,7 @@ public class AwsKmsClient implements KmsClient {
 
     private final software.amazon.awssdk.services.kms.KmsClient client;
     private final KmsCaCertificateStore caCertificates;
+    private final Map<String, GetPublicKeyResponse> keyInfo = new ConcurrentHashMap<>();
 
     public AwsKmsClient() {
         this.client = software.amazon.awssdk.services.kms.KmsClient.create();
@@ -74,6 +76,47 @@ public class AwsKmsClient implements KmsClient {
                     .generatePublic(new X509EncodedKeySpec(der));
         } catch (Exception ex) {
             throw new CrypkiException("Unable to parse KMS public key for " + keyId, ex);
+        }
+    }
+
+    /**
+     * Derived from the key spec returned by GetPublicKey (no extra IAM
+     * permission needed). RSA keys use PKCS#1 v1.5 with SHA-256; EC keys use
+     * the hash that matches the curve.
+     */
+    @Override
+    public String getSigningAlgorithm(String keyId) {
+        return jcaAlgorithm(describe(keyId).keySpec());
+    }
+
+    private GetPublicKeyResponse describe(String keyId) {
+        final String awsKeyId = toAwsKeyId(caCertificates.resolveCloudKeyId(keyId));
+        GetPublicKeyResponse cached = keyInfo.get(awsKeyId);
+        if (cached != null) {
+            return cached;
+        }
+        GetPublicKeyResponse response = client.getPublicKey(
+                GetPublicKeyRequest.builder().keyId(awsKeyId).build());
+        keyInfo.put(awsKeyId, response);
+        return response;
+    }
+
+    static String jcaAlgorithm(software.amazon.awssdk.services.kms.model.KeySpec keySpec) {
+        final String name = keySpec == null ? "" : keySpec.toString();
+        switch (name) {
+            case "RSA_2048":
+            case "RSA_3072":
+            case "RSA_4096":
+                return "SHA256withRSA";
+            case "ECC_NIST_P256":
+            case "ECC_SECG_P256K1":
+                return "SHA256withECDSA";
+            case "ECC_NIST_P384":
+                return "SHA384withECDSA";
+            case "ECC_NIST_P521":
+                return "SHA512withECDSA";
+            default:
+                throw new CrypkiException("Unsupported AWS KMS key spec for certificate signing: " + name);
         }
     }
 

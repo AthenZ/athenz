@@ -55,6 +55,7 @@ public class KmsCaCertificateStore {
 
     private final String defaultCertPath;
     private final String missingDefaultProp;
+    private final String defaultCloudKeyId;
     private final Map<String, Mapping> mappings;
     private final Map<String, X509Certificate> cache = new ConcurrentHashMap<>();
 
@@ -72,12 +73,23 @@ public class KmsCaCertificateStore {
     }
 
     public KmsCaCertificateStore(String defaultCertPath, String mapPath) {
-        this(defaultCertPath, mapPath, CrypkiConsts.PROP_KMS_CA_CERT_PATH);
+        this(defaultCertPath, mapPath, CrypkiConsts.PROP_KMS_CA_CERT_PATH,
+                System.getProperty(CrypkiConsts.PROP_KMS_KEY_ID));
     }
 
     public KmsCaCertificateStore(String defaultCertPath, String mapPath, String missingDefaultProp) {
+        this(defaultCertPath, mapPath, missingDefaultProp, null);
+    }
+
+    /**
+     * @param defaultCloudKeyId backend key used when the requested signer key
+     *        id is empty or the generic {@code x509-key} and has no map entry
+     */
+    public KmsCaCertificateStore(String defaultCertPath, String mapPath, String missingDefaultProp,
+            String defaultCloudKeyId) {
         this.defaultCertPath = defaultCertPath;
         this.missingDefaultProp = missingDefaultProp;
+        this.defaultCloudKeyId = defaultCloudKeyId;
         this.mappings = loadMap(mapPath);
     }
 
@@ -90,8 +102,10 @@ public class KmsCaCertificateStore {
     }
 
     /**
-     * Cloud KMS key id for this Athenz signer id. Object map entries may
-     * set {@code keyId}; otherwise the requested id is returned unchanged.
+     * Cloud KMS key id for this Athenz signer id. A map entry (object form)
+     * may set {@code keyId}. Without one, an empty id or the generic
+     * {@code x509-key} falls back to the configured default key
+     * ({@code athenz.crypki.kms.key_id}); any other id is returned unchanged.
      */
     public String resolveCloudKeyId(String keyId) {
         if (!StringUtil.isEmpty(keyId)) {
@@ -99,6 +113,10 @@ public class KmsCaCertificateStore {
             if (mapped != null && !StringUtil.isEmpty(mapped.cloudKeyId)) {
                 return mapped.cloudKeyId;
             }
+        }
+        if ((StringUtil.isEmpty(keyId) || CrypkiConsts.DEFAULT_KEY_ID.equals(keyId))
+                && !StringUtil.isEmpty(defaultCloudKeyId)) {
+            return defaultCloudKeyId;
         }
         return keyId;
     }

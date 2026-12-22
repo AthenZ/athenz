@@ -262,4 +262,25 @@ public class KmsCaCertificateStoreTest {
     private static String jsonPath(String path) {
         return path.replace("\\", "\\\\");
     }
+
+    @Test
+    public void testMapEntryForDefaultKeyIdWins() throws Exception {
+        X509Certificate tenant = selfSigned("CN=default-map");
+        String mapPath = writeMap("{ \"x509-key\": { \"keyId\": \"projects/p/key/2\","
+                + " \"caCertPath\": \"" + jsonPath(writePem(tenant)) + "\" } }\n");
+        KmsCaCertificateStore store = new KmsCaCertificateStore(null, mapPath, "prop", "projects/p/key/1");
+        assertEquals(store.resolveCloudKeyId("x509-key"), "projects/p/key/2");
+        assertEquals(store.get("x509-key").getSubjectX500Principal(), tenant.getSubjectX500Principal());
+        assertEquals(store.resolveCloudKeyId(null), "projects/p/key/1");
+    }
+
+    @Test
+    public void testDefaultCloudKeyFallback() {
+        KmsCaCertificateStore store = new KmsCaCertificateStore(null, null, "prop", "projects/p/key/1");
+        assertEquals(store.resolveCloudKeyId("x509-key"), "projects/p/key/1");
+        assertEquals(store.resolveCloudKeyId(null), "projects/p/key/1");
+        assertEquals(store.resolveCloudKeyId(""), "projects/p/key/1");
+        assertEquals(store.resolveCloudKeyId("other"), "other");
+        assertEquals(new KmsCaCertificateStore(null, null, "prop", "").resolveCloudKeyId("x509-key"), "x509-key");
+    }
 }

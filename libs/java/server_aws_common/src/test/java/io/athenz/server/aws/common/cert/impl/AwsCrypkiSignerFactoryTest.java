@@ -51,6 +51,7 @@ import java.security.Security;
 import java.security.cert.X509Certificate;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
@@ -747,5 +748,26 @@ public class AwsCrypkiSignerFactoryTest {
 
     private static String jsonPath(String path) {
         return path.replace("\\", "\\\\");
+    }
+
+    @Test
+    public void testSigningAlgorithmDerivedFromKeySpec() {
+        software.amazon.awssdk.services.kms.KmsClient aws = Mockito.mock(
+                software.amazon.awssdk.services.kms.KmsClient.class);
+        Mockito.when(aws.getPublicKey(Mockito.any(GetPublicKeyRequest.class))).thenReturn(
+                GetPublicKeyResponse.builder().keySpec(KeySpec.ECC_NIST_P384).build());
+        AwsKmsClient client = new AwsKmsClient(aws, null);
+        assertEquals(client.getSigningAlgorithm("kid"), "SHA384withECDSA");
+        assertEquals(client.getSigningAlgorithm("kid"), "SHA384withECDSA");
+        Mockito.verify(aws, Mockito.times(1)).getPublicKey(Mockito.any(GetPublicKeyRequest.class));
+
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_2048), "SHA256withRSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_3072), "SHA256withRSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_4096), "SHA256withRSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.ECC_NIST_P256), "SHA256withECDSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.ECC_SECG_P256_K1), "SHA256withECDSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.ECC_NIST_P521), "SHA512withECDSA");
+        expectThrows(CrypkiException.class, () -> AwsKmsClient.jcaAlgorithm(KeySpec.SM2));
+        expectThrows(CrypkiException.class, () -> AwsKmsClient.jcaAlgorithm(null));
     }
 }

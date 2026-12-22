@@ -21,6 +21,7 @@ import com.yahoo.athenz.crypki.hsm.HsmCrypkiSigner;
 import com.yahoo.athenz.crypki.kms.KmsClient;
 import com.yahoo.athenz.crypki.kms.KmsCrypkiSigner;
 import com.yahoo.athenz.crypki.signer.SigningKey;
+import org.mockito.Mockito;
 import org.testng.annotations.Test;
 
 import java.security.PublicKey;
@@ -29,6 +30,7 @@ import java.security.cert.X509Certificate;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
+import static org.testng.Assert.expectThrows;
 
 public class KmsAndHsmSignerTest {
 
@@ -57,8 +59,13 @@ public class KmsAndHsmSignerTest {
             public X509Certificate getCaCertificate(String keyId) {
                 return ca.getCaCertificate();
             }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                return "SHA256withRSA";
+            }
         };
-        KmsCrypkiSigner signer = new KmsCrypkiSigner(kms, "x509-key", "SHA256withRSA", 60);
+        KmsCrypkiSigner signer = new KmsCrypkiSigner(kms, "x509-key", 60);
         String csr = Crypto.generateX509CSR(Crypto.generateRSAPrivateKey(2048),
                 "CN=svc,O=Athenz,C=US", null);
         String pem = signer.sign(X509SignRequest.builder().csrPem(csr).keyId("").validitySeconds(60).build());
@@ -68,7 +75,7 @@ public class KmsAndHsmSignerTest {
     }
 
     @Test
-    public void testKmsSignerUsesConfiguredKeyWhenRequestIsHttpDefault() throws Exception {
+    public void testKmsSignerHonorsHttpDefaultKeyId() throws Exception {
         SigningKey ca = DefaultCrypkiSignerTest.selfSigned("alias/example-ca");
         java.util.List<String> signedKeyIds = new java.util.ArrayList<>();
         KmsClient kms = new KmsClient() {
@@ -95,17 +102,23 @@ public class KmsAndHsmSignerTest {
                 signedKeyIds.add("ca:" + keyId);
                 return ca.getCaCertificate();
             }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                return "SHA256withRSA";
+            }
         };
-        KmsCrypkiSigner signer = new KmsCrypkiSigner(kms, "alias/example-ca", "SHA256withRSA", 60);
+        KmsCrypkiSigner signer = new KmsCrypkiSigner(kms, "alias/example-ca", 60);
         assertEquals(signer.resolveKeyId(null), "alias/example-ca");
         assertEquals(signer.resolveKeyId(""), "alias/example-ca");
-        assertEquals(signer.resolveKeyId(CrypkiConsts.DEFAULT_KEY_ID), "alias/example-ca");
+        assertEquals(signer.resolveKeyId(CrypkiConsts.DEFAULT_KEY_ID), CrypkiConsts.DEFAULT_KEY_ID);
         assertEquals(signer.resolveKeyId("explicit-key-id"), "explicit-key-id");
         String csr = Crypto.generateX509CSR(Crypto.generateRSAPrivateKey(2048),
                 "CN=svc,O=Athenz,C=US", null);
         signer.sign(X509SignRequest.builder().csrPem(csr).keyId(CrypkiConsts.DEFAULT_KEY_ID)
                 .validitySeconds(60).build());
-        assertTrue(signedKeyIds.contains("alias/example-ca"));
+        assertTrue(signedKeyIds.contains(CrypkiConsts.DEFAULT_KEY_ID));
+        assertTrue(signedKeyIds.contains("ca:" + CrypkiConsts.DEFAULT_KEY_ID));
         assertTrue(signer.getCACertificate(CrypkiConsts.DEFAULT_KEY_ID).contains("BEGIN CERTIFICATE"));
     }
 
@@ -154,10 +167,93 @@ public class KmsAndHsmSignerTest {
             public X509Certificate getCaCertificate(String keyId) {
                 return ca.getCaCertificate();
             }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                return "SHA256withRSA";
+            }
         };
         KmsCrypkiSigner signer = new KmsCrypkiSigner(kms);
         assertEquals(signer.getMaxCertExpiryTimeMins(), CrypkiConsts.DEFAULT_MAX_CERT_EXPIRY_TIME_MINS);
         HsmCrypkiSigner hsm = new HsmCrypkiSigner(keyId -> ca);
         assertTrue(hsm.getMaxCertExpiryTimeMins() > 0);
+    }
+
+    @Test
+    public void testSigningAlgorithmResolution() throws Exception {
+        SigningKey ca = DefaultCrypkiSignerTest.selfSigned("x509-key");
+        KmsClient plain = new KmsClient() {
+            @Override
+            public byte[] sign(String keyId, byte[] data, String signingAlgorithm) {
+                return new byte[0];
+            }
+
+            @Override
+            public PublicKey getPublicKey(String keyId) {
+                return ca.getCaCertificate().getPublicKey();
+            }
+
+            @Override
+            public X509Certificate getCaCertificate(String keyId) {
+                return ca.getCaCertificate();
+            }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                return "SHA256withRSA";
+            }
+        };
+        assertEquals(new KmsCrypkiSigner(plain, "k", 60).resolveSigningAlgorithm("k"), "SHA256withRSA");
+
+        KmsClient derived = new KmsClient() {
+            @Override
+            public byte[] sign(String keyId, byte[] data, String signingAlgorithm) {
+                return new byte[0];
+            }
+
+            @Override
+            public PublicKey getPublicKey(String keyId) {
+                return null;
+            }
+
+            @Override
+            public X509Certificate getCaCertificate(String keyId) {
+                return null;
+            }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                return "SHA384withECDSA";
+            }
+        };
+        assertEquals(new KmsCrypkiSigner(derived, "k", 60).resolveSigningAlgorithm("k"),
+                "SHA384withECDSA");
+
+        KmsClient empty = new KmsClient() {
+            @Override
+            public byte[] sign(String keyId, byte[] data, String signingAlgorithm) {
+                return new byte[0];
+            }
+
+            @Override
+            public PublicKey getPublicKey(String keyId) {
+                return null;
+            }
+
+            @Override
+            public X509Certificate getCaCertificate(String keyId) {
+                return null;
+            }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                return "";
+            }
+        };
+        expectThrows(CrypkiException.class,
+                () -> new KmsCrypkiSigner(empty, "k", 60).resolveSigningAlgorithm("k"));
+        KmsClient unknown = Mockito.mock(KmsClient.class);
+        expectThrows(CrypkiException.class,
+                () -> new KmsCrypkiSigner(unknown, "k", 60).resolveSigningAlgorithm("k"));
     }
 }

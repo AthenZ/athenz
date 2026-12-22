@@ -17,6 +17,7 @@ package com.yahoo.athenz.crypki.kms;
 
 import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.crypki.CrypkiConsts;
+import com.yahoo.athenz.crypki.CrypkiException;
 import com.yahoo.athenz.crypki.CrypkiSigner;
 import com.yahoo.athenz.crypki.X509SignRequest;
 import com.yahoo.athenz.crypki.x509.X509CertificateMinter;
@@ -35,21 +36,17 @@ public class KmsCrypkiSigner implements CrypkiSigner {
 
     private final KmsClient kmsClient;
     private final String defaultKeyId;
-    private final String signingAlgorithm;
     private final X509CertificateMinter minter;
     private final int maxCertExpiryTimeMins;
 
     public KmsCrypkiSigner(KmsClient kmsClient) {
         this(kmsClient, System.getProperty(CrypkiConsts.PROP_KMS_KEY_ID, CrypkiConsts.DEFAULT_KEY_ID),
-                System.getProperty(CrypkiConsts.PROP_KMS_SIGNING_ALGORITHM, "SHA256withRSA"),
                 CrypkiConsts.DEFAULT_MAX_CERT_EXPIRY_TIME_MINS);
     }
 
-    public KmsCrypkiSigner(KmsClient kmsClient, String defaultKeyId, String signingAlgorithm,
-            int maxCertExpiryTimeMins) {
+    public KmsCrypkiSigner(KmsClient kmsClient, String defaultKeyId, int maxCertExpiryTimeMins) {
         this.kmsClient = kmsClient;
         this.defaultKeyId = defaultKeyId;
-        this.signingAlgorithm = signingAlgorithm;
         this.maxCertExpiryTimeMins = maxCertExpiryTimeMins;
         this.minter = new X509CertificateMinter(Math.multiplyExact(maxCertExpiryTimeMins, 60));
     }
@@ -57,7 +54,7 @@ public class KmsCrypkiSigner implements CrypkiSigner {
     @Override
     public String sign(X509SignRequest request) {
         String keyId = resolveKeyId(request.getKeyId());
-        return minter.sign(new KmsContentSigner(kmsClient, keyId, signingAlgorithm),
+        return minter.sign(new KmsContentSigner(kmsClient, keyId, resolveSigningAlgorithm(keyId)),
                 kmsClient.getCaCertificate(keyId), request);
     }
 
@@ -67,16 +64,27 @@ public class KmsCrypkiSigner implements CrypkiSigner {
     }
 
     /**
-     * ZTS leaves {@code signerKeyId} empty, so {@link com.yahoo.athenz.crypki.CrypkiRequestFactory}
-     * fills in the HTTP Crypki default {@code x509-key}. That name is not a
-     * KMS key id (and {@code alias/...} cannot be sent as an RDL SimpleName).
-     * Use the configured {@code athenz.crypki.kms.key_id} instead.
+     * The requested id is honored as is, including the HTTP Crypki default
+     * {@code x509-key}, so the backend's {@code ca_cert_map_path} can map it
+     * to a KMS key and CA. Only an empty id is replaced by the configured
+     * {@code athenz.crypki.kms.key_id}. Unmapped {@code x509-key} requests
+     * fall back to that same key inside the backend's key resolution.
      */
     public String resolveKeyId(String requested) {
-        if (requested == null || requested.isEmpty() || CrypkiConsts.DEFAULT_KEY_ID.equals(requested)) {
-            return defaultKeyId;
+        return requested == null || requested.isEmpty() ? defaultKeyId : requested;
+    }
+
+    /**
+     * Always derived from the KMS key itself, so the algorithm declared in
+     * the certificate and used for the signature cannot disagree with the
+     * key. Fails rather than guessing when the backend cannot tell.
+     */
+    public String resolveSigningAlgorithm(String keyId) {
+        String algorithm = kmsClient.getSigningAlgorithm(keyId);
+        if (algorithm == null || algorithm.isEmpty()) {
+            throw new CrypkiException("Unable to determine signing algorithm for KMS key " + keyId);
         }
-        return requested;
+        return algorithm;
     }
 
     @Override
