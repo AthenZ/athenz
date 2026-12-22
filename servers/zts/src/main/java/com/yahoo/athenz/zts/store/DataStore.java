@@ -90,8 +90,13 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
     final Map<String, String> publicKeyCache;
     final JWKList zmsJWKList;
     final JWKList zmsJWKListStrictRFC;
-    final JWKList ztsJWKList;
-    final JWKList ztsJWKListStrictRFC;
+    volatile JWKList ztsJWKList;
+    volatile JWKList ztsJWKListStrictRFC;
+    final boolean ztsJwkFromSysAuth;
+    private List<PublicKeyEntry> ztsSigningPublicKeys = Collections.emptyList();
+    volatile long ztsJwkVersion = 0;
+    private Map<String, String> ztsSysAuthPublicKeys = Collections.emptyMap();
+    private final Object ztsJwkMutex = new Object();
     private final ObjectMapper jsonMapper;
     private final Base64.Decoder base64Decoder;
     protected SecretKey serviceCredsEncryptionKey = null;
@@ -123,7 +128,17 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
     private static final String ZTS_PROP_DOMAIN_FETCH_TIMEOUT  = "athenz.zts.zms_domain_fetch_timeout";
     private static final String ZTS_PROP_DOMAIN_FETCH_COUNT    = "athenz.zts.zms_domain_fetch_count";
 
+    private static final String ZTS_SYS_AUTH_SERVICE = ATHENZ_SYS_DOMAIN + "." + ServerCommonConsts.ZTS_SERVICE;
+    private static final String METRIC_JWK_REBUILD_REJECTED = "zts_jwk_rebuild_rejected";
+    private static final String METRIC_JWK_SIGNING_KEY_MISMATCH = "zts_jwk_signing_key_mismatch";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(DataStore.class);
+
+    private record JwkLists(List<JWK> keys, List<JWK> keysStrictRFC) {
+        boolean isEmpty() {
+            return keys.isEmpty() || keysStrictRFC.isEmpty();
+        }
+    }
 
     public DataStore(ChangeLogStore clogStore, CloudStore cloudStore, Metric metric) {
 
@@ -182,6 +197,12 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
 
         domainFetchRefreshTime = ConfigProperties.retrieveConfigSetting(ZTS_PROP_DOMAIN_FETCH_TIMEOUT, 2592000);
         domainFetchCount = ConfigProperties.retrieveConfigSetting(ZTS_PROP_DOMAIN_FETCH_COUNT, 10);
+
+        // determine where we publish our own zts public keys from: the static
+        // athenz.conf file (default) or the sys.auth.zts service identity
+
+        ztsJwkFromSysAuth = isZtsJwkFromSysAuth(System.getProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE,
+                ZTSConsts.ZTS_JWK_SOURCE_ATHENZ_CONF).trim());
 
         /* load the zms public key from configuration files */
 
@@ -608,6 +629,62 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
         return domain + "." + service + "_" + keyId;
     }
 
+    static boolean isZtsJwkFromSysAuth(final String jwkSource) {
+        if (ZTSConsts.ZTS_JWK_SOURCE_SYS_AUTH.equalsIgnoreCase(jwkSource)) {
+            return true;
+        }
+        if (ZTSConsts.ZTS_JWK_SOURCE_ATHENZ_CONF.equalsIgnoreCase(jwkSource)) {
+            return false;
+        }
+        throw new IllegalArgumentException("Invalid " + ZTSConsts.ZTS_PROP_JWK_SOURCE + " value: " + jwkSource);
+    }
+
+    /**
+     * Indicates whether the ZTS JWK lists are sourced from the sys.auth.zts service identity.
+     * @return true if the jwk source is sys.auth, false if athenz.conf
+     */
+    public boolean isZtsJwkFromSysAuth() {
+        return ztsJwkFromSysAuth;
+    }
+
+    /**
+     * Returns the version of the ZTS JWK lists, incremented on every rebuild from sys.auth.zts.
+     * @return jwk list version, 0 if never rebuilt
+     */
+    public long getZtsJwkVersion() {
+        return ztsJwkVersion;
+    }
+
+    /**
+     * Sets the public keys (ybase64 encoded PEM) of the keys ZTS is currently signing with.
+     * When sourcing JWKs from sys.auth, these keys are always published with their actual
+     * value, and the lists are rebuilt from the cached sys.auth domain if already loaded.
+     * @param publicKeys signing public keys
+     * @throws IllegalArgumentException if sourcing JWKs from sys.auth and key ids are not distinct
+     */
+    public void setZtsSigningPublicKeys(final List<PublicKeyEntry> publicKeys) {
+        if (ztsJwkFromSysAuth && publicKeys != null) {
+            final Set<String> keyIds = new HashSet<>();
+            for (PublicKeyEntry publicKey : publicKeys) {
+                if (!keyIds.add(publicKey.getId())) {
+                    throw new IllegalArgumentException("ZTS signing keys must have distinct key ids when "
+                            + ZTSConsts.ZTS_PROP_JWK_SOURCE + "=" + ZTSConsts.ZTS_JWK_SOURCE_SYS_AUTH
+                            + ", duplicate key id: " + publicKey.getId());
+                }
+            }
+        }
+        synchronized (ztsJwkMutex) {
+            ztsSigningPublicKeys = publicKeys == null ? Collections.emptyList() : List.copyOf(publicKeys);
+        }
+        if (!ztsJwkFromSysAuth) {
+            return;
+        }
+        final DataCache sysAuthCache = getCacheStore().getIfPresent(ATHENZ_SYS_DOMAIN);
+        if (sysAuthCache != null) {
+            updateZtsJwkFromSysAuth(sysAuthCache.getDomainData(), true);
+        }
+    }
+
     public JWKList getZtsJWKList(Boolean rfc) {
         return rfc == Boolean.TRUE ? ztsJWKListStrictRFC : ztsJWKList;
     }
@@ -661,7 +738,7 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
         return true;
     }
 
-    boolean loadJwk(ArrayList<com.yahoo.athenz.zms.PublicKeyEntry> keys, JWKList jwkList, JWKList jwkListStrictRFC) {
+    JwkLists buildJwkLists(List<com.yahoo.athenz.zms.PublicKeyEntry> keys) {
         final List<JWK> tmpJwkList = new ArrayList<>();
         final List<JWK> tmpJwkListStrictRFC = new ArrayList<>();
         for (com.yahoo.athenz.zms.PublicKeyEntry publicKey : keys) {
@@ -679,21 +756,112 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
             if (jwkRfc != null) {
                 tmpJwkListStrictRFC.add(jwkRfc);
             }
+            if (jwk == null || jwkRfc == null) {
+                LOGGER.warn("Unable to convert public key id: {} to jwk", id);
+            }
         }
-        if (tmpJwkList.isEmpty() || tmpJwkListStrictRFC.isEmpty()) {
-            return false;
-        }
-        jwkList.setKeys(tmpJwkList);
-        jwkListStrictRFC.setKeys(tmpJwkListStrictRFC);
-        return true;
+        return new JwkLists(tmpJwkList, tmpJwkListStrictRFC);
     }
 
     boolean loadZmsJwk(ArrayList<com.yahoo.athenz.zms.PublicKeyEntry> keys) {
-        return loadJwk(keys, zmsJWKList, zmsJWKListStrictRFC);
+        final JwkLists jwkLists = buildJwkLists(keys);
+        if (jwkLists.isEmpty()) {
+            return false;
+        }
+        zmsJWKList.setKeys(jwkLists.keys());
+        zmsJWKListStrictRFC.setKeys(jwkLists.keysStrictRFC());
+        return true;
     }
 
     boolean loadZtsJwk(ArrayList<com.yahoo.athenz.zms.PublicKeyEntry> keys) {
-        return loadJwk(keys, ztsJWKList, ztsJWKListStrictRFC);
+        final JwkLists jwkLists = buildJwkLists(keys);
+        if (jwkLists.isEmpty()) {
+            return false;
+        }
+        ztsJWKList = new JWKList().setKeys(jwkLists.keys());
+        ztsJWKListStrictRFC = new JWKList().setKeys(jwkLists.keysStrictRFC());
+        return true;
+    }
+
+    void updateZtsJwkFromSysAuth(final DomainData domainData, boolean force) {
+
+        final ServiceIdentity ztsService = domainData.getServices() == null ? null :
+                domainData.getServices().stream()
+                        .filter(service -> ZTS_SYS_AUTH_SERVICE.equalsIgnoreCase(service.getName()))
+                        .findFirst().orElse(null);
+        final List<PublicKeyEntry> publicKeys = ztsService == null || ztsService.getPublicKeys() == null ?
+                Collections.emptyList() : ztsService.getPublicKeys();
+
+        final Map<String, String> keyMap = new HashMap<>();
+        for (PublicKeyEntry publicKey : publicKeys) {
+            keyMap.put(publicKey.getId(), publicKey.getKey());
+        }
+
+        synchronized (ztsJwkMutex) {
+
+            if (!force && keyMap.equals(ztsSysAuthPublicKeys)) {
+                return;
+            }
+
+            if (buildJwkLists(publicKeys).isEmpty()) {
+                LOGGER.error("No valid public keys for {}, keeping current zts jwk lists", ZTS_SYS_AUTH_SERVICE);
+                metric.increment(METRIC_JWK_REBUILD_REJECTED);
+                return;
+            }
+
+            final JwkLists jwkLists = buildJwkLists(mergeSigningPublicKeys(publicKeys));
+            final Set<String> oldKeyIds = jwkKeyIds(ztsJWKList.getKeys());
+            final Set<String> newKeyIds = jwkKeyIds(jwkLists.keys());
+
+            ztsJWKList = new JWKList().setKeys(jwkLists.keys());
+            ztsJWKListStrictRFC = new JWKList().setKeys(jwkLists.keysStrictRFC());
+            ztsSysAuthPublicKeys = keyMap;
+            ztsJwkVersion += 1;
+
+            final Set<String> added = new TreeSet<>(newKeyIds);
+            added.removeAll(oldKeyIds);
+            final Set<String> removed = new TreeSet<>(oldKeyIds);
+            removed.removeAll(newKeyIds);
+            LOGGER.info("ZTS jwk lists updated from {}: added={} removed={}", ZTS_SYS_AUTH_SERVICE, added, removed);
+        }
+    }
+
+    List<PublicKeyEntry> mergeSigningPublicKeys(List<PublicKeyEntry> publicKeys) {
+
+        final Map<String, PublicKeyEntry> merged = new LinkedHashMap<>();
+        for (PublicKeyEntry publicKey : publicKeys) {
+            merged.put(publicKey.getId(), publicKey);
+        }
+        for (PublicKeyEntry signingKey : ztsSigningPublicKeys) {
+            final PublicKeyEntry publishedKey = merged.get(signingKey.getId());
+            if (publishedKey == null) {
+                LOGGER.error("Active signing key id: {} missing from {}, publishing it",
+                        signingKey.getId(), ZTS_SYS_AUTH_SERVICE);
+            } else if (!isSamePublicKey(publishedKey, signingKey)) {
+                LOGGER.error("Active signing key id: {} has a different key in {}, publishing the signing key",
+                        signingKey.getId(), ZTS_SYS_AUTH_SERVICE);
+            } else {
+                continue;
+            }
+            metric.increment(METRIC_JWK_SIGNING_KEY_MISMATCH);
+            merged.put(signingKey.getId(), signingKey);
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    boolean isSamePublicKey(PublicKeyEntry publishedKey, PublicKeyEntry signingKey) {
+        if (publishedKey.getKey() == null) {
+            return false;
+        }
+        final JWK publishedJwk = getJWK(publishedKey.getKey(), publishedKey.getId(), false);
+        return publishedJwk != null && publishedJwk.equals(getJWK(signingKey.getKey(), signingKey.getId(), false));
+    }
+
+    static Set<String> jwkKeyIds(List<JWK> keys) {
+        if (keys == null) {
+            return Collections.emptySet();
+        }
+        return keys.stream().map(JWK::getKid).collect(Collectors.toSet());
     }
 
     @SuppressWarnings("rawtypes")
@@ -744,13 +912,21 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
                 jwk.setE(new String(encoder.encode(Crypto.toIntegerBytes(rsaPublicKey.getPublicExponent(), rfc))));
                 break;
             case ZTSConsts.ECDSA:
+                final ECPublicKey ecPublicKey = (ECPublicKey) publicKey;
+                final org.bouncycastle.jce.spec.ECParameterSpec ecSpec = EC5Util.convertSpec(ecPublicKey.getParams());
+                final String rfcCurveName = getCurveName(ecSpec, true);
+
+                // a jwk without crv is invalid and jwks parsers (e.g. nimbus) reject
+                // the whole key set because of it, so we skip such keys
+
+                if (rfcCurveName == null) {
+                    LOGGER.warn("Unrecognized curve for EC public key id: {}", keyId);
+                    return null;
+                }
                 jwk = new JWK();
                 jwk.setKid(keyId);
                 jwk.setUse("sig");
                 jwk.setKty("EC");
-                final ECPublicKey ecPublicKey = (ECPublicKey) publicKey;
-                final org.bouncycastle.jce.spec.ECParameterSpec ecSpec = EC5Util.convertSpec(ecPublicKey.getParams());
-                final String rfcCurveName = getCurveName(ecSpec, true);
                 jwk.setAlg(Crypto.getECJwsAlgorithm(rfcCurveName));
                 final ECPoint ecPoint = ecPublicKey.getW();
                 final int coordinateSize = (ecPublicKey.getParams().getCurve().getField().getFieldSize() + 7) / 8;
@@ -1593,6 +1769,12 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
         /* update the cache for the given domain */
 
         getCacheStore().put(name, dataCache);
+
+        /* if configured, rebuild our published zts keys from sys.auth.zts */
+
+        if (ztsJwkFromSysAuth && ATHENZ_SYS_DOMAIN.equals(name)) {
+            updateZtsJwkFromSysAuth(dataCache.getDomainData(), false);
+        }
     }
 
     // Internal
