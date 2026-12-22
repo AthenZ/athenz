@@ -275,6 +275,14 @@ public class KmsCaCertificateStoreTest {
     }
 
     @Test
+    public void testPathOnlyMappingKeepsRequestedKeyId() throws Exception {
+        String mapPath = writeMap("{ \"x509-key\": \"" + jsonPath(writePem(selfSigned("CN=path-only"))) + "\" }\n");
+        KmsCaCertificateStore store = new KmsCaCertificateStore(null, mapPath, "prop", "projects/p/key/1");
+        assertEquals(store.resolveCloudKeyId("x509-key"), "x509-key");
+        assertEquals(store.resolveCloudKeyId(null), "projects/p/key/1");
+    }
+
+    @Test
     public void testDefaultCloudKeyFallback() {
         KmsCaCertificateStore store = new KmsCaCertificateStore(null, null, "prop", "projects/p/key/1");
         assertEquals(store.resolveCloudKeyId("x509-key"), "projects/p/key/1");

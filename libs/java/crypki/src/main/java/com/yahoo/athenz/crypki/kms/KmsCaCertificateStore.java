@@ -103,15 +103,16 @@ public class KmsCaCertificateStore {
 
     /**
      * Cloud KMS key id for this Athenz signer id. A map entry (object form)
-     * may set {@code keyId}. Without one, an empty id or the generic
-     * {@code x509-key} falls back to the configured default key
+     * may set {@code keyId}; a mapped id without one keeps its own name, so
+     * the key always matches the mapped CA. Only an unmapped, empty id or the
+     * generic {@code x509-key} falls back to the configured default key
      * ({@code athenz.crypki.kms.key_id}); any other id is returned unchanged.
      */
     public String resolveCloudKeyId(String keyId) {
         if (!StringUtil.isEmpty(keyId)) {
             Mapping mapped = mappings.get(keyId);
-            if (mapped != null && !StringUtil.isEmpty(mapped.cloudKeyId)) {
-                return mapped.cloudKeyId;
+            if (mapped != null) {
+                return StringUtil.isEmpty(mapped.cloudKeyId) ? keyId : mapped.cloudKeyId;
             }
         }
         if ((StringUtil.isEmpty(keyId) || CrypkiConsts.DEFAULT_KEY_ID.equals(keyId))
