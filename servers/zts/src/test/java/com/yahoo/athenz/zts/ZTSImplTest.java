@@ -15046,7 +15046,8 @@ public class ZTSImplTest {
 
         // now let's test the same api through our instance provider
 
-        InstanceExternalCredentialsProvider extCredsProvider = new InstanceExternalCredentialsProvider("user_domain.user", ztsImpl);
+        InstanceExternalCredentialsProvider extCredsProvider = new InstanceExternalCredentialsProvider(
+                "user_domain.user", ztsImpl::issueExternalCredentials);
         extCredsResponse = extCredsProvider.getExternalCredentials("gcp", "coretech", extCredsRequest);
         assertNotNull(extCredsResponse);
 
@@ -15130,7 +15131,8 @@ public class ZTSImplTest {
 
         // now let's test the same api through our instance provider
 
-        InstanceExternalCredentialsProvider extCredsProvider = new InstanceExternalCredentialsProvider("user_domain.user", ztsImpl);
+        InstanceExternalCredentialsProvider extCredsProvider = new InstanceExternalCredentialsProvider(
+                "user_domain.user", ztsImpl::issueExternalCredentials);
         extCredsResponse = extCredsProvider.getExternalCredentials("gcp", "coretech", extCredsRequest);
         assertNotNull(extCredsResponse);
         assertEquals(extCredsResponse.getAttributes().get("token"), "id-token");
@@ -15265,7 +15267,8 @@ public class ZTSImplTest {
 
         // now let's test the same api through our instance provider
 
-        InstanceExternalCredentialsProvider extCredsProvider = new InstanceExternalCredentialsProvider("user_domain.user", ztsImpl);
+        InstanceExternalCredentialsProvider extCredsProvider = new InstanceExternalCredentialsProvider(
+                "user_domain.user", ztsImpl::issueExternalCredentials);
         extCredsResponse = extCredsProvider.getExternalCredentials("azure", "coretech", extCredsRequest);
         assertEquals(extCredsResponse.getAttributes().get("accessToken"), "access-token-readers");
 
@@ -15293,7 +15296,8 @@ public class ZTSImplTest {
 
         // the provider can get the system access token for "coretech", through the instance credentials provider
 
-        InstanceExternalCredentialsProvider providerExtCredsProvider = new InstanceExternalCredentialsProvider("athenz.azure.eastus", ztsImpl);
+        InstanceExternalCredentialsProvider providerExtCredsProvider = new InstanceExternalCredentialsProvider(
+                "athenz.azure.eastus", ztsImpl::issueExternalCredentials);
         extCredsResponse = providerExtCredsProvider.getExternalCredentials("azure", "coretech", extCredsRequest);
         assertEquals(extCredsResponse.getAttributes().get("accessToken"), "access-token-system");
     }

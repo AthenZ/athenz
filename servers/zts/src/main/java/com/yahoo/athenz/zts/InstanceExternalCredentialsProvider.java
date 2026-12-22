@@ -28,14 +28,20 @@ import jakarta.servlet.http.HttpServletResponse;
 
 public class InstanceExternalCredentialsProvider implements ExternalCredentialsProvider {
 
+    @FunctionalInterface
+    public interface Issuer {
+        ExternalCredentialsResponse issue(ResourceContext ctx, String provider, String domainName,
+                ExternalCredentialsRequest request);
+    }
+
     private final String providerDomainName;
     private final String providerServiceName;
-    private final ZTSHandler ztsHandler;
+    private final Issuer issuer;
 
-    public InstanceExternalCredentialsProvider(final String providerName, final ZTSHandler ztsHandler) {
+    public InstanceExternalCredentialsProvider(final String providerName, final Issuer issuer) {
         this.providerDomainName = AthenzUtils.extractPrincipalDomainName(providerName);
         this.providerServiceName = AthenzUtils.extractPrincipalServiceName(providerName);
-        this.ztsHandler = ztsHandler;
+        this.issuer = issuer;
     }
 
     @Override
@@ -46,7 +52,7 @@ public class InstanceExternalCredentialsProvider implements ExternalCredentialsP
         ProviderResourceContext ctx = new ProviderResourceContext(null, null, null, null, false,
                 null, null, null, "getexternalcredentials");
         ctx.setPrincipal(principal);
-        return ztsHandler.postExternalCredentialsRequest(ctx, provider, domainName, extCredsRequest);
+        return issuer.issue(ctx, provider, domainName, extCredsRequest);
     }
 
     static class ProviderResourceContext extends RsrcCtxWrapper {
