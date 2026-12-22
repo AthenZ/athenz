@@ -80,8 +80,8 @@ public class AwsKmsClient implements KmsClient {
     }
 
     /**
-     * Derived from the key spec returned by GetPublicKey (no extra IAM
-     * permission needed). RSA keys use PKCS#1 v1.5 with SHA-256; EC keys use
+     * Derived from the key spec returned by GetPublicKey, which needs
+     * {@code kms:GetPublicKey} in addition to {@code kms:Sign}. RSA keys use PKCS#1 v1.5 with SHA-256; EC keys use
      * the hash that matches the curve.
      */
     @Override
@@ -95,8 +95,12 @@ public class AwsKmsClient implements KmsClient {
         if (cached != null) {
             return cached;
         }
-        GetPublicKeyResponse response = client.getPublicKey(
-                GetPublicKeyRequest.builder().keyId(awsKeyId).build());
+        GetPublicKeyResponse response;
+        try {
+            response = client.getPublicKey(GetPublicKeyRequest.builder().keyId(awsKeyId).build());
+        } catch (Exception ex) {
+            throw new CrypkiException("AWS KMS key lookup failed for " + keyId + ": " + ex.getMessage(), ex);
+        }
         keyInfo.put(awsKeyId, response);
         return response;
     }

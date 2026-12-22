@@ -103,9 +103,9 @@ public class GcpKmsClient implements KmsClient {
     }
 
     /**
-     * Derived from the algorithm in the GetPublicKey response (needs only
-     * {@code cloudkms.cryptoKeyVersions.viewPublicKey}, already required to
-     * sign) and cached, since it is immutable for a key version. The key id must be a full
+     * Derived from the algorithm in the GetPublicKey response, which needs
+     * {@code cloudkms.cryptoKeyVersions.viewPublicKey} in addition to the
+     * signing permission, and cached, since it is immutable for a key version. The key id must be a full
      * {@code .../cryptoKeyVersions/<n>} name.
      */
     @Override

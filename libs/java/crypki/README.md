@@ -144,6 +144,7 @@ KMS / HSM:
 - `athenz.crypki.kms.key_id`
 - `athenz.crypki.kms.ca_cert_path` (default CA when the key id is not in the map)
 - `athenz.crypki.kms.ca_cert_map_path` (optional JSON; the signer key id from the request is looked up here as is, including the generic `x509-key`, and an unmapped `x509-key` falls back to `athenz.crypki.kms.key_id`: Athenz signer key id → CA PEM path, or `{ "keyId": "<cloud key>", "caCertPath": "<pem>" }`. GCP requires the object form with a CryptoKeyVersion `keyId`.)
+- **New IAM permissions:** the signing algorithm is read from the key on first use (then cached). AWS needs `kms:GetPublicKey` in addition to `kms:Sign`. GCP needs `cloudkms.cryptoKeyVersions.viewPublicKey` in addition to `cloudkms.cryptoKeyVersions.useToSign`. Sign-only policies fail after upgrading until these are added.
 - Leave `athenz.zts.x509_ca_cert_fname` unset for per-tenant CAs. If that file is set, ZTS returns it for every request before asking the signer, so clients get the default bundle with a tenant leaf. Use `athenz.zts.x509_ca_cert_keyid_fname` (`key-id:bundle-path,...`) to preload per-key CA PEMs instead. ZTS caches each signer CA until restart, so rotating a tenant CA PEM requires a ZTS restart.
 - The signing algorithm is derived from the KMS key itself (RSA keys use `SHA256withRSA`; EC keys use the hash matching the curve), so it is not configurable
 - `athenz.crypki.hsm.module_path` (CloudHSM default `/opt/cloudhsm/lib/libcloudhsm_pkcs11.so`)
@@ -151,7 +152,7 @@ KMS / HSM:
 - `athenz.crypki.hsm.key_label` (default `athenz-crypki-ca`)
 - `athenz.crypki.hsm.pin_path` (CloudHSM PIN file: `username:password`)
 - `athenz.crypki.hsm.ca_cert_path` (default CA when the key id is not in the map)
-- `athenz.crypki.hsm.ca_cert_map_path` (optional JSON; the signer key id from the request is looked up here as is, including the generic `x509-key`, and an unmapped `x509-key` falls back to `athenz.crypki.kms.key_id`: Athenz signer key id → CA PEM path, or `{ "keyId": "<hsm-label>", "caCertPath": "<pem>" }`)
+- `athenz.crypki.hsm.ca_cert_map_path` (optional JSON: Athenz signer key id → CA PEM path, or `{ "keyId": "<hsm-label>", "caCertPath": "<pem>" }`. Unlike KMS, the generic `x509-key` (or an empty id) always selects `athenz.crypki.hsm.key_label` and the default CA, even if the map has an `x509-key` entry; `athenz.crypki.kms.key_id` is not used.)
 
 AWS CloudHSM signing keys are label-only (no PKCS#11 certificate object).
 Put `cloudhsm-jce-*.jar` on the ZTS classpath so

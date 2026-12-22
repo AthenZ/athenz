@@ -761,6 +761,9 @@ public class AwsCrypkiSignerFactoryTest {
         assertEquals(client.getSigningAlgorithm("kid"), "SHA384withECDSA");
         Mockito.verify(aws, Mockito.times(1)).getPublicKey(Mockito.any(GetPublicKeyRequest.class));
 
+        Mockito.when(aws.getPublicKey(Mockito.any(GetPublicKeyRequest.class)))
+                .thenThrow(new RuntimeException("denied"));
+        expectThrows(CrypkiException.class, () -> new AwsKmsClient(aws, null).getSigningAlgorithm("other"));
         assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_2048), "SHA256withRSA");
         assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_3072), "SHA256withRSA");
         assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_4096), "SHA256withRSA");

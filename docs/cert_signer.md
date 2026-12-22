@@ -198,7 +198,7 @@ KMS settings:
 * `athenz.crypki.kms.key_id` — default signer key (AWS alias/UUID, or a GCP CryptoKeyVersion resource)
 * `athenz.crypki.kms.ca_cert_path` — default CA PEM
 * `athenz.crypki.kms.ca_cert_map_path` — optional JSON map for per-tenant CAs
-* The signing algorithm is derived from the KMS key itself (RSA keys use `SHA256withRSA`; EC keys use the hash matching the curve), so it is not configurable
+* The signing algorithm is derived from the KMS key itself (RSA keys use `SHA256withRSA`; EC keys use the hash matching the curve), so it is not configurable. This requires `kms:GetPublicKey` (AWS) or `cloudkms.cryptoKeyVersions.viewPublicKey` (GCP) in addition to the signing permission
 
 CloudHSM settings:
 
