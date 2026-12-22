@@ -643,8 +643,98 @@ func generateSshRequest(opts *sc.Options, primaryServiceName, hostname string) (
 	return sshCertRequest, sshCsr, err
 }
 
-func restartSshdService() error {
-	return exec.Command(util.GetUtilPath("systemctl"), "restart", "sshd").Run()
+// sshdPath returns the path to the sshd binary. sshd lives in /usr/sbin,
+// a directory that util.GetUtilPath does not search.
+func sshdPath() string {
+	sshd := "/usr/sbin/sshd"
+	if _, err := os.Stat(sshd); err == nil {
+		return sshd
+	}
+	return "sshd"
+}
+
+// sshdCommandTimeout bounds each sshd and systemctl command. they run in
+// the certificate refresh loop, so a hung command must not stop all
+// further certificate refreshes.
+var sshdCommandTimeout = 30 * time.Second
+
+// runCommand runs the given command, killing it if it does not complete
+// within sshdCommandTimeout, and returns its combined output.
+func runCommand(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), sshdCommandTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		return out, fmt.Errorf("%s timed out after %v", name, sshdCommandTimeout)
+	}
+	return out, err
+}
+
+// validateSshdConfig runs sshd in test mode to check the configuration
+// and the host keys and certificates it refers to. sshd re-executes itself
+// on SIGHUP and on a restart, so if the configuration is broken the new
+// sshd exits and no one can log in to the host to fix it. if siad manages
+// an sshd config file, that file is the one tested. otherwise sshd tests
+// its default config file.
+func validateSshdConfig(sshConfigFile string) error {
+	args := []string{"-t"}
+	if sshConfigFile != "" {
+		args = append(args, "-f", sshConfigFile)
+	}
+	out, err := runCommand(sshdPath(), args...)
+	if err != nil {
+		return fmt.Errorf("sshd configuration test failed: %v, output: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func runSystemctl(action, unit string) error {
+	out, err := runCommand(util.GetUtilPath("systemctl"), action, unit)
+	if err != nil {
+		return fmt.Errorf("systemctl %s %s: %v, output: %s", action, unit, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// sshdUnits lists the names of the ssh service unit: sshd on rhel, fedora
+// and amazon linux, ssh on debian and ubuntu. debian based systems declare
+// sshd as an alias, but the alias only exists while the unit is enabled.
+var sshdUnits = []string{"sshd", "ssh"}
+
+// variables so that the tests can replace the commands that are executed
+var (
+	sshdConfigCheck = validateSshdConfig
+	sshdSystemctl   = runSystemctl
+)
+
+// controlSshd runs the given systemctl action for the ssh service only
+// after the sshd configuration test passes. if the test fails, sshd is
+// left running with its current configuration and certificate.
+func controlSshd(action, sshConfigFile string) error {
+	if err := sshdConfigCheck(sshConfigFile); err != nil {
+		return fmt.Errorf("not running systemctl %s for sshd: %v", action, err)
+	}
+	var errs []string
+	for _, unit := range sshdUnits {
+		err := sshdSystemctl(action, unit)
+		if err == nil {
+			return nil
+		}
+		errs = append(errs, err.Error())
+	}
+	return fmt.Errorf("unable to %s the ssh service: %s", action, strings.Join(errs, "; "))
+}
+
+func restartSshdService(sshConfigFile string) error {
+	return controlSshd("restart", sshConfigFile)
+}
+
+// reloadSshdService asks systemd to reload sshd, which sends it a SIGHUP.
+// sshd loads its host certificates only at start up or on SIGHUP, so
+// without a reload it keeps serving the old certificate after a renewal.
+// a reload does not drop established sessions.
+func reloadSshdService(sshConfigFile string) error {
+	return controlSshd("reload", sshConfigFile)
 }
 
 func updateSSH(sshCertFile, sshConfigFile, hostCert string, fileDirectUpdate bool) error {
@@ -654,28 +744,42 @@ func updateSSH(sshCertFile, sshConfigFile, hostCert string, fileDirectUpdate boo
 	if err != nil {
 		return err
 	}
+	return activateSSHCert(sshCertFile, sshConfigFile)
+}
+
+// activateSSHCert makes sshd serve the host certificate that was just
+// written to sshCertFile. if siad manages the sshd config file, it adds
+// the HostCertificate line and restarts sshd, or reloads sshd if the line
+// is already present. if it does not, the operator has configured sshd to
+// use the certificate, so sshd is reloaded to pick up the new certificate.
+func activateSSHCert(sshCertFile, sshConfigFile string) error {
+
+	//sshd only reads its host certificates at start up or on SIGHUP, so
+	//without a config file to manage we just reload it
+	if sshConfigFile == "" {
+		return reloadSshdService("")
+	}
 
 	//Now update the config file, if needed. The format of the line we're going
 	//to insert is HostCertificate <sshCertFile>. so we'll see if the line exists
 	//or not and if not we'll insert one at the end of the file
-	if sshConfigFile != "" {
-		configPresent, err := hostCertificateLinePresent(sshConfigFile, sshCertFile)
-		if err != nil {
-			log.Printf("unable to check host certificate line for %s - error %v\n", sshConfigFile, err)
-			return err
-		}
-		if configPresent {
-			return nil
-		}
-		//update the sshconfig file to include HostCertificate line
-		err = updateSSHConfigFile(sshConfigFile, sshCertFile)
-		if err != nil {
-			return err
-		}
-		//and restart sshd to notice the changes.
-		return restartSshdService()
+	configPresent, err := hostCertificateLinePresent(sshConfigFile, sshCertFile)
+	if err != nil {
+		log.Printf("unable to check host certificate line for %s - error %v\n", sshConfigFile, err)
+		return err
 	}
-	return nil
+	if configPresent {
+		//sshd is already configured with our certificate, so reload it
+		//to pick up the renewed certificate
+		return reloadSshdService(sshConfigFile)
+	}
+	//update the sshconfig file to include HostCertificate line
+	err = updateSSHConfigFile(sshConfigFile, sshCertFile)
+	if err != nil {
+		return err
+	}
+	//and restart sshd to notice the changes.
+	return restartSshdService(sshConfigFile)
 }
 
 func updateSSHConfigFile(sshConfigFile, sshCertFile string) error {
