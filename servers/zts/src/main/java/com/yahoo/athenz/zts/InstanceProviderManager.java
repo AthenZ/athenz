@@ -55,7 +55,7 @@ public class InstanceProviderManager {
     private final SSLContext athenzServerSSLContext;
     private final SSLContext athenzClientSSLContext;
     private final ServerPrivateKey serverPrivateKey;
-    private final ZTSHandler ztsHandler;
+    private final InstanceExternalCredentialsProvider.Issuer credentialsIssuer;
     private final Authorizer authorizer;
     List<String> providerEndpoints = Collections.emptyList();
 
@@ -66,7 +66,8 @@ public class InstanceProviderManager {
     }
     
     public InstanceProviderManager(DataStore dataStore, SSLContext athenzServerSSLContext, SSLContext athenzClientSSLContext,
-            ServerPrivateKey serverPrivateKey, KeyStore keyStore, Authorizer authorizer, ZTSHandler ztsHandler) {
+            ServerPrivateKey serverPrivateKey, KeyStore keyStore, Authorizer authorizer,
+            InstanceExternalCredentialsProvider.Issuer credentialsIssuer) {
         
         this.dataStore = dataStore;
         this.keyStore = keyStore;
@@ -74,7 +75,7 @@ public class InstanceProviderManager {
         this.athenzClientSSLContext = athenzClientSSLContext;
         this.serverPrivateKey = serverPrivateKey;
         this.authorizer = authorizer;
-        this.ztsHandler = ztsHandler;
+        this.credentialsIssuer = credentialsIssuer;
 
         providerMap = new ConcurrentHashMap<>();
         
@@ -186,7 +187,7 @@ public class InstanceProviderManager {
 
         provider.setHostnameResolver(hostnameResolver);
         provider.setRolesProvider(dataStore);
-        provider.setExternalCredentialsProvider(new InstanceExternalCredentialsProvider(providerName, ztsHandler));
+        provider.setExternalCredentialsProvider(new InstanceExternalCredentialsProvider(providerName, credentialsIssuer));
         provider.setAuthorizer(authorizer);
         provider.setPubKeysProvider(dataStore);
         provider.setPrivateKeyStore(privateKeyStore);
