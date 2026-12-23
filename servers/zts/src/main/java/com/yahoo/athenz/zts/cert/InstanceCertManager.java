@@ -787,6 +787,14 @@ public class InstanceCertManager {
         try {
             pemCert = certSigner.generateX509Certificate(params);
         } catch (ServerResourceException ex) {
+
+            // a client error (for example an unknown signer key id) is the
+            // caller's problem, so return it as is instead of a server error
+
+            if (ex.getCode() >= ServerResourceException.BAD_REQUEST
+                    && ex.getCode() < ServerResourceException.INTERNAL_SERVER_ERROR) {
+                throw ZTSUtils.error(ex);
+            }
             LOGGER.error("generateX509Certificate: CertSigner was unable to generate X509 certificate", ex);
         }
         if (StringUtil.isEmpty(pemCert)) {
