@@ -41,6 +41,7 @@ public class ZMSImplUserTokenTest {
     @BeforeMethod
     public void setUp() {
         AuthorizedServices services = mock(AuthorizedServices.class);
+        when(services.contains("")).thenReturn(true);
         when(services.contains("coretech.storage")).thenReturn(true);
         when(services.contains("coretech.index")).thenReturn(true);
         zms = mock(ZMSImpl.class, CALLS_REAL_METHODS);
