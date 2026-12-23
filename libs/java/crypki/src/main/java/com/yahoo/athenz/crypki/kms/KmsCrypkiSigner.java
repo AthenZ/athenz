@@ -59,11 +59,19 @@ public class KmsCrypkiSigner implements CrypkiSigner {
 
     @Override
     public String sign(X509SignRequest request) {
-        String keyId = resolveKeyId(request.getKeyId());
-        X509Certificate caCertificate = kmsClient.getCaCertificate(keyId);
-        verifyCaMatchesKey(keyId, caCertificate);
-        return minter.sign(new KmsContentSigner(kmsClient, keyId, resolveSigningAlgorithm(keyId)),
-                caCertificate, request);
+        try {
+            String keyId = resolveKeyId(request.getKeyId());
+            X509Certificate caCertificate = kmsClient.getCaCertificate(keyId);
+            verifyCaMatchesKey(keyId, caCertificate);
+            return minter.sign(new KmsContentSigner(kmsClient, keyId, resolveSigningAlgorithm(keyId)),
+                    caCertificate, request);
+        } catch (CrypkiException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            // cloud SDK failures (IAM denial, transport errors) must surface as
+            // CrypkiException so ZTS can translate them
+            throw new CrypkiException("KMS signing failed: " + ex.getMessage(), ex);
+        }
     }
 
     /**
@@ -87,7 +95,13 @@ public class KmsCrypkiSigner implements CrypkiSigner {
 
     @Override
     public String getCACertificate(String keyId) {
-        return Crypto.convertToPEMFormat(kmsClient.getCaCertificate(resolveKeyId(keyId)));
+        try {
+            return Crypto.convertToPEMFormat(kmsClient.getCaCertificate(resolveKeyId(keyId)));
+        } catch (CrypkiException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new CrypkiException("KMS CA certificate lookup failed: " + ex.getMessage(), ex);
+        }
     }
 
     /**

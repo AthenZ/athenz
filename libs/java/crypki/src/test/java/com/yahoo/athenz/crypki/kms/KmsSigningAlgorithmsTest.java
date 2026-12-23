@@ -188,6 +188,62 @@ public class KmsSigningAlgorithmsTest {
         expectThrows(CrypkiException.class, () -> fresh.verifyCaMatchesKey("k", null));
     }
 
+    @Test
+    public void testSdkFailuresBecomeCrypkiException() throws Exception {
+        KmsClient denied = new KmsClient() {
+            @Override
+            public byte[] sign(String keyId, byte[] data, String signingAlgorithm) {
+                throw new IllegalStateException("denied");
+            }
+
+            @Override
+            public PublicKey getPublicKey(String keyId) {
+                throw new IllegalStateException("denied");
+            }
+
+            @Override
+            public X509Certificate getCaCertificate(String keyId) {
+                throw new IllegalStateException("no ca");
+            }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                throw new IllegalStateException("denied");
+            }
+        };
+        KmsCrypkiSigner signer = new KmsCrypkiSigner(denied, "k", 60);
+        String csr = Crypto.generateX509CSR(Crypto.generateRSAPrivateKey(2048),
+                "CN=svc,O=Athenz,C=US", null);
+        expectThrows(CrypkiException.class, () -> signer.sign(
+                X509SignRequest.builder().csrPem(csr).keyId("k").validitySeconds(60).build()));
+        expectThrows(CrypkiException.class, () -> signer.getCACertificate("k"));
+        KmsClient coded = new KmsClient() {
+            @Override
+            public byte[] sign(String keyId, byte[] data, String signingAlgorithm) {
+                return new byte[0];
+            }
+
+            @Override
+            public PublicKey getPublicKey(String keyId) {
+                return null;
+            }
+
+            @Override
+            public X509Certificate getCaCertificate(String keyId) {
+                throw new CrypkiException(400, "unknown id");
+            }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                return "SHA256withRSA";
+            }
+        };
+        KmsCrypkiSigner codedSigner = new KmsCrypkiSigner(coded, "k", 60);
+        assertEquals(expectThrows(CrypkiException.class, () -> codedSigner.sign(
+                X509SignRequest.builder().csrPem(csr).keyId("k").validitySeconds(60).build())).getCode(), 400);
+        assertEquals(expectThrows(CrypkiException.class, () -> codedSigner.getCACertificate("k")).getCode(), 400);
+    }
+
     private static X509Certificate selfSignedCa(KeyPair keys, String algorithm) throws Exception {
         X500Name name = new X500Name("CN=Athenz Test CA,O=Athenz,C=US");
         Date notBefore = new Date(System.currentTimeMillis() - 60_000);
