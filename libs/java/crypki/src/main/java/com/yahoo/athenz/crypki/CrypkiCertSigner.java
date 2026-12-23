@@ -15,6 +15,7 @@
  */
 package com.yahoo.athenz.crypki;
 
+import com.yahoo.athenz.common.server.ServerResourceException;
 import com.yahoo.athenz.common.server.cert.CertSigner;
 import com.yahoo.athenz.common.server.cert.Priority;
 
@@ -38,13 +39,22 @@ public class CrypkiCertSigner implements CertSigner {
 
     @Override
     public String generateX509Certificate(String provider, String certIssuer, String csr,
-            String keyUsage, int expiryTime, Priority priority, String signerKeyId) {
-        return signer.sign(requestFactory.create(provider, csr, keyUsage, expiryTime, priority, signerKeyId));
+            String keyUsage, int expiryTime, Priority priority, String signerKeyId)
+            throws ServerResourceException {
+        try {
+            return signer.sign(requestFactory.create(provider, csr, keyUsage, expiryTime, priority, signerKeyId));
+        } catch (CrypkiException ex) {
+            throw new ServerResourceException(ex.getCode(), ex.getMessage());
+        }
     }
 
     @Override
-    public String getCACertificate(String provider, String signerKeyId) {
-        return signer.getCACertificate(requestFactory.resolveKeyId(provider, signerKeyId));
+    public String getCACertificate(String provider, String signerKeyId) throws ServerResourceException {
+        try {
+            return signer.getCACertificate(requestFactory.resolveKeyId(provider, signerKeyId));
+        } catch (CrypkiException ex) {
+            throw new ServerResourceException(ex.getCode(), ex.getMessage());
+        }
     }
 
     @Override

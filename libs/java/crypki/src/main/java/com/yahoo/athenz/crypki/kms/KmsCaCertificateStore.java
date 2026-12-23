@@ -33,14 +33,16 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Resolves the CA PEM (and optional backend key id) for an Athenz
- * {@code x509CertSignerKeyId}. ZTS request fields use SimpleName
- * ({@code tenant-a-ca}); they cannot be {@code alias/...} or GCP resource
- * names. Domain/service metadata stores the same field as String.
- * KMS and CloudHSM share this JSON shape. A single default path
- * keeps current deployments working. An optional JSON map lets each
- * tenant key id load its own CA PEM and, when needed, the real KMS key
- * id or CloudHSM label.
+ * Resolves the CA PEM and backend key for an Athenz {@code x509CertSignerKeyId}.
+ * ZTS request fields use SimpleName ({@code tenant-a-ca}); they cannot be
+ * {@code alias/...} or GCP resource names. Domain/service metadata stores
+ * the same field as String. KMS and CloudHSM share the JSON map shape
+ * {@code id -> {keyId, caCertPath}}.
+ *
+ * <p>KMS stores ({@link #forKms}) are strict: the map is required, every
+ * entry needs both {@code keyId} and {@code caCertPath}, the default id
+ * must be a map key, and an id with no entry is rejected (400). CloudHSM
+ * stores are lenient: an optional map plus a default CA path and label.
  *
  * <p>CA PEMs are loaded once and cached for the process lifetime. ZTS
  * {@code InstanceCertManager} also caches {@code getCACertificate} per
@@ -173,7 +175,7 @@ public class KmsCaCertificateStore {
     private Mapping lookup(String id) {
         Mapping mapped = StringUtil.isEmpty(id) ? null : mappings.get(id);
         if (mapped == null && defaultKeyId != null) {
-            throw new CrypkiException("Signer key id " + id + " is not in the CA certificate map");
+            throw new CrypkiException(400, "Signer key id " + id + " is not in the CA certificate map");
         }
         return mapped;
     }

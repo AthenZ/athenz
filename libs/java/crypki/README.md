@@ -27,21 +27,27 @@ This module sits under that SPI:
    here; AWS and GCP implement them in `athenz-server-aws-common` and
    `athenz-server-gcp-common`.
 
-The default KMS/HSM settings mint under one CA. Per-tenant CAs use ZTS
-`x509CertSignerKeyId` (SimpleName on instance requests, String on
-domain/service metadata; typically `tenant-a-ca`, not `alias/...`) plus
-`athenz.crypki.kms.ca_cert_map_path` or
-`athenz.crypki.hsm.ca_cert_map_path`. AWS KMS treats a SimpleName as
-`alias/<id>` unless the map entry sets an explicit `keyId`. CloudHSM
-uses the Athenz id as the PKCS#11 label unless `keyId` is set. GCP KMS
-entries must set `keyId` to a CryptoKeyVersion resource
-(`.../cryptoKeys/{key}/cryptoKeyVersions/{version}`); a path-only map
-value leaves the Athenz id unchanged and GCP rejects it. Each tenant
-must have its own KMS key or HSM label; sharing one signing key across
-CA PEMs does not isolate tenants. Pin the Athenz signer id on the
-tenant domain or service. `athenz.zts.svc_cert_signer_key_id_list`
-only gates request ids when that metadata is empty; it does not bind
-a principal to a tenant CA.
+Per-tenant CAs use ZTS `x509CertSignerKeyId` (SimpleName on instance
+requests, String on domain/service metadata; typically `tenant-a-ca`, not
+`alias/...`).
+
+**KMS (AWS and GCP):** every signer id that ZTS can use must have an entry in
+`athenz.crypki.kms.ca_cert_map_path` with both `keyId` (an AWS alias, UUID or
+ARN, or a full GCP CryptoKeyVersion resource name) and `caCertPath`. An id
+with no entry is rejected (400); path-only entries and implicit
+`alias/<id>` names are no longer accepted. Empty and `x509-key` requests use
+`athenz.crypki.kms.key_id`, which must itself be a map key. On first use of
+each key the signer checks that the CA PEM contains the KMS key's public key
+and refuses to sign otherwise.
+
+**CloudHSM:** the optional map and `athenz.crypki.hsm.ca_cert_path` default
+still apply; the Athenz id is the PKCS#11 label unless `keyId` is set.
+
+Each tenant must have its own KMS key or HSM label; sharing one signing key
+across CA PEMs does not isolate tenants. Pin the Athenz signer id on the
+tenant domain or service. `athenz.zts.svc_cert_signer_key_id_list` only gates
+request ids when that metadata is empty; it does not bind a principal to a
+tenant CA.
 
 ```
 SIA / instance provider

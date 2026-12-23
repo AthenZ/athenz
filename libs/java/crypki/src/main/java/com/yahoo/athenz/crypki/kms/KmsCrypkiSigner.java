@@ -27,6 +27,11 @@ import org.bouncycastle.operator.DefaultSignatureAlgorithmIdentifierFinder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
+import java.security.PublicKey;
+import java.security.cert.X509Certificate;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * In-process X.509 minting that asks a {@link KmsClient} to produce the
@@ -36,6 +41,7 @@ public class KmsCrypkiSigner implements CrypkiSigner {
 
     private final KmsClient kmsClient;
     private final String defaultKeyId;
+    private final Set<String> verifiedKeys = ConcurrentHashMap.newKeySet();
     private final X509CertificateMinter minter;
     private final int maxCertExpiryTimeMins;
 
@@ -54,8 +60,29 @@ public class KmsCrypkiSigner implements CrypkiSigner {
     @Override
     public String sign(X509SignRequest request) {
         String keyId = resolveKeyId(request.getKeyId());
+        X509Certificate caCertificate = kmsClient.getCaCertificate(keyId);
+        verifyCaMatchesKey(keyId, caCertificate);
         return minter.sign(new KmsContentSigner(kmsClient, keyId, resolveSigningAlgorithm(keyId)),
-                kmsClient.getCaCertificate(keyId), request);
+                caCertificate, request);
+    }
+
+    /**
+     * Refuses to sign when the CA certificate configured for this signer key id
+     * does not carry the KMS key's public key; the leaf certificates would
+     * otherwise be minted and then fail verification everywhere. Checked on
+     * first use of each key id; a mismatch is not cached, so it keeps failing.
+     */
+    void verifyCaMatchesKey(String keyId, X509Certificate caCertificate) {
+        if (verifiedKeys.contains(keyId)) {
+            return;
+        }
+        PublicKey kmsKey = kmsClient.getPublicKey(keyId);
+        if (kmsKey == null || caCertificate == null
+                || !Arrays.equals(kmsKey.getEncoded(), caCertificate.getPublicKey().getEncoded())) {
+            throw new CrypkiException("CA certificate for signer key id " + keyId
+                    + " does not match the KMS key");
+        }
+        verifiedKeys.add(keyId);
     }
 
     @Override

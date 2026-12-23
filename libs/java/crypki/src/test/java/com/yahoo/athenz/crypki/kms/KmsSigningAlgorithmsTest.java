@@ -40,6 +40,7 @@ import java.util.List;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
+import static org.testng.Assert.expectThrows;
 
 /**
  * Signs real certificates through {@link KmsCrypkiSigner} with a fake KMS that
@@ -124,6 +125,67 @@ public class KmsSigningAlgorithmsTest {
         assertEquals(leaf.getSigAlgOID(), expectedOid);
         assertEquals(signedWith, List.of(algorithm));
         assertTrue(leaf.getIssuerX500Principal().equals(ca.getSubjectX500Principal()));
+    }
+
+    @Test
+    public void testRefusesToSignWhenCaDoesNotMatchKmsKey() throws Exception {
+        if (Security.getProvider("BC") == null) {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair kmsKeys = generator.generateKeyPair();
+        KeyPair otherKeys = generator.generateKeyPair();
+        X509Certificate wrongCa = selfSignedCa(otherKeys, "SHA256withRSA");
+        X509Certificate rightCa = selfSignedCa(kmsKeys, "SHA256withRSA");
+        int[] publicKeyCalls = {0};
+        X509Certificate[] ca = {wrongCa};
+        KmsClient kms = new KmsClient() {
+            @Override
+            public byte[] sign(String keyId, byte[] data, String signingAlgorithm) {
+                try {
+                    ContentSigner signer = new JcaContentSignerBuilder(signingAlgorithm)
+                            .setProvider("BC").build(kmsKeys.getPrivate());
+                    signer.getOutputStream().write(data);
+                    return signer.getSignature();
+                } catch (Exception ex) {
+                    throw new CrypkiException("sign failed", ex);
+                }
+            }
+
+            @Override
+            public PublicKey getPublicKey(String keyId) {
+                publicKeyCalls[0]++;
+                return kmsKeys.getPublic();
+            }
+
+            @Override
+            public X509Certificate getCaCertificate(String keyId) {
+                return ca[0];
+            }
+
+            @Override
+            public String getSigningAlgorithm(String keyId) {
+                return "SHA256withRSA";
+            }
+        };
+        KmsCrypkiSigner signer = new KmsCrypkiSigner(kms, "k", 60);
+        String csr = Crypto.generateX509CSR(Crypto.generateRSAPrivateKey(2048),
+                "CN=svc,O=Athenz,C=US", null);
+        X509SignRequest request = X509SignRequest.builder().csrPem(csr).keyId("k").validitySeconds(60).build();
+
+        expectThrows(CrypkiException.class, () -> signer.sign(request));
+        expectThrows(CrypkiException.class, () -> signer.sign(request));
+        assertEquals(publicKeyCalls[0], 2);
+
+        ca[0] = rightCa;
+        assertTrue(signer.sign(request).contains("BEGIN CERTIFICATE"));
+        assertTrue(signer.sign(request).contains("BEGIN CERTIFICATE"));
+        assertEquals(publicKeyCalls[0], 3);
+
+        ca[0] = null;
+        KmsCrypkiSigner fresh = new KmsCrypkiSigner(kms, "k", 60);
+        expectThrows(CrypkiException.class, () -> fresh.verifyCaMatchesKey("k", null));
     }
 
     private static X509Certificate selfSignedCa(KeyPair keys, String algorithm) throws Exception {
