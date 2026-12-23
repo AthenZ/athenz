@@ -32,8 +32,8 @@ requests, String on domain/service metadata; typically `tenant-a-ca`, not
 `alias/...`).
 
 **KMS (AWS and GCP):** every signer id that ZTS can use must have an entry in
-`athenz.crypki.kms.ca_cert_map_path` with both `keyId` (an AWS alias, UUID or
-ARN, or a full GCP CryptoKeyVersion resource name) and `caCertPath`. An id
+`athenz.crypki.kms.ca_cert_map_path` with both `keyId` (an AWS ARN, UUID or
+alias, or a full GCP CryptoKeyVersion resource name) and `caCertPath`. An id
 with no entry is rejected with a 400 that ZTS returns to the caller; path-only entries and implicit
 `alias/<id>` names are no longer accepted. Empty and `x509-key` requests use
 `athenz.crypki.kms.key_id`, which must itself be a map key. On first use of
@@ -146,7 +146,7 @@ HTTP (Go Crypki) — same properties as before:
 
 KMS / HSM:
 
-- `athenz.crypki.kms.ca_cert_map_path` (**required**, JSON object). Every signer key id that ZTS may use needs an entry with both values: `"<athenz signer key id>": { "keyId": "<cloud key>", "caCertPath": "<ca pem>" }`. `keyId` is an AWS alias, UUID or ARN, or a full GCP CryptoKeyVersion resource name. An id with no entry is rejected.
+- `athenz.crypki.kms.ca_cert_map_path` (**required**, JSON object). Every signer key id that ZTS may use needs an entry with both values: `"<athenz signer key id>": { "keyId": "<cloud key>", "caCertPath": "<ca pem>" }`. `keyId` is an AWS ARN, UUID or alias, or a full GCP CryptoKeyVersion resource name. For AWS, use a key ARN or UUID for `keyId`. If you use an alias, repointing it requires updating the CA PEM and restarting ZTS. An id with no entry is rejected.
 - `athenz.crypki.kms.key_id` (**required**). The default Athenz signer key id, used when the request has none or sends the generic `x509-key`. It must be a key in the map, otherwise startup fails. If the map has its own `x509-key` entry, that entry is used for `x509-key` requests instead.
 - `athenz.crypki.kms.ca_cert_path` is no longer used; put each CA in the map.
 - **New IAM permissions:** the signing algorithm is read from the key on first use (then cached). AWS needs `kms:GetPublicKey` in addition to `kms:Sign`. GCP needs `cloudkms.cryptoKeyVersions.viewPublicKey` in addition to `cloudkms.cryptoKeyVersions.useToSign`. Sign-only policies fail after upgrading until these are added.

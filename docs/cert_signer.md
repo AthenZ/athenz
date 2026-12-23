@@ -195,7 +195,7 @@ Backend factory classes:
 
 KMS settings:
 
-* `athenz.crypki.kms.ca_cert_map_path` — required JSON map: `"<signer key id>": { "keyId": "<AWS alias/UUID/ARN or full GCP CryptoKeyVersion resource name>", "caCertPath": "<CA PEM>" }`. Each signer key id used by ZTS needs an entry, and ids without one are rejected
+* `athenz.crypki.kms.ca_cert_map_path` — required JSON map: `"<signer key id>": { "keyId": "<AWS ARN/UUID/alias or full GCP CryptoKeyVersion resource name>", "caCertPath": "<CA PEM>" }`. Each signer key id used by ZTS needs an entry, and ids without one are rejected. For AWS, use a key ARN or UUID for `keyId`. If you use an alias, repointing it requires updating the CA PEM and restarting ZTS.
 * `athenz.crypki.kms.key_id` — required default signer key id (used for empty or `x509-key` requests). It must be a key in the map, otherwise startup fails. If the map has its own `x509-key` entry, `x509-key` requests use that entry's key and CA instead, and `key_id` then applies only to empty ids
 * `athenz.crypki.kms.ca_cert_path` and `athenz.crypki.kms.signing_algorithm` are no longer used
 * The signing algorithm is derived from the KMS key itself (RSA keys use `SHA256withRSA`; EC keys use the hash matching the curve), so it is not configurable. This requires `kms:GetPublicKey` (AWS) or `cloudkms.cryptoKeyVersions.viewPublicKey` (GCP) in addition to the signing permission
@@ -217,8 +217,8 @@ CloudHSM settings:
 
 Instance-register/refresh `x509CertSignerKeyId` is a SimpleName
 (`tenant-a-ca`). Domain/service metadata stores the same field as String.
-Put that name in the map and, for AWS KMS, either use alias `alias/tenant-a-ca`
-or set the map value to `{ "keyId": "alias/...", "caCertPath": "..." }`.
+Put that name in the map as `{ "keyId": "<key ARN or UUID>", "caCertPath": "..." }`
+(an AWS alias also works, with the caveat above).
 For CloudHSM the Athenz id is the PKCS#11 label unless `keyId` is set.
 GCP KMS map entries must use the object form and set `keyId` to a full
 CryptoKeyVersion resource

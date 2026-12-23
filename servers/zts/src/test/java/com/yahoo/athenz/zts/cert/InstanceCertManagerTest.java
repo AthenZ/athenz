@@ -236,6 +236,15 @@ public class InstanceCertManagerTest {
         } catch (com.yahoo.athenz.zts.ResourceException ex) {
             assertEquals(ex.getCode(), 400);
         }
+
+        // other codes from the signer's backend are not passed to the client
+
+        for (int code : new int[]{401, 403, 404, 409}) {
+            Mockito.doThrow(new ServerResourceException(code, "backend rejected")).when(certSigner)
+                    .generateX509Certificate(any(), any(), any(), any(), anyInt(), any(), any());
+            assertNull(instanceManager.generateX509Certificate("aws", "us-west-2", "csr", "sign", 0,
+                    Priority.Unspecified_priority, "unknown"));
+        }
         instanceManager.shutdown();
     }
 
