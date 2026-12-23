@@ -15,7 +15,6 @@
  */
 package io.athenz.server.aws.common.cert.impl;
 
-import com.yahoo.athenz.crypki.CrypkiConsts;
 import com.yahoo.athenz.crypki.CrypkiException;
 import com.yahoo.athenz.crypki.kms.KmsCaCertificateStore;
 import com.yahoo.athenz.crypki.kms.KmsClient;
@@ -45,14 +44,14 @@ public class AwsKmsClient implements KmsClient {
     private final Map<String, GetPublicKeyResponse> keyInfo = new ConcurrentHashMap<>();
 
     public AwsKmsClient() {
-        this.client = software.amazon.awssdk.services.kms.KmsClient.create();
         this.caCertificates = KmsCaCertificateStore.fromProperties();
+        this.client = software.amazon.awssdk.services.kms.KmsClient.create();
     }
 
-    public AwsKmsClient(software.amazon.awssdk.services.kms.KmsClient client, String caCertPath) {
+    public AwsKmsClient(software.amazon.awssdk.services.kms.KmsClient client,
+            KmsCaCertificateStore caCertificates) {
         this.client = client;
-        this.caCertificates = new KmsCaCertificateStore(caCertPath,
-                System.getProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH));
+        this.caCertificates = caCertificates;
     }
 
     @Override

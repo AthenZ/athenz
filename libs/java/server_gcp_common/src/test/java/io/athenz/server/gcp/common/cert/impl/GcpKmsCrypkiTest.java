@@ -26,6 +26,7 @@ import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.crypki.CrypkiCertSigner;
 import com.yahoo.athenz.crypki.CrypkiConsts;
 import com.yahoo.athenz.crypki.CrypkiException;
+import com.yahoo.athenz.crypki.kms.KmsCaCertificateStore;
 import com.yahoo.athenz.crypki.kms.KmsClient;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -40,6 +41,37 @@ import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
 
 public class GcpKmsCrypkiTest {
+
+    private static KmsCaCertificateStore kmsStore(String defaultId, String... idKeyPath) throws Exception {
+        return KmsCaCertificateStore.forKms(kmsMap(idKeyPath), defaultId);
+    }
+
+    private static String kmsMap(String... idKeyPath) throws Exception {
+        StringBuilder json = new StringBuilder("{");
+        for (int i = 0; i < idKeyPath.length; i += 3) {
+            if (i > 0) {
+                json.append(",");
+            }
+            json.append("\"").append(idKeyPath[i]).append("\": {\"keyId\": \"").append(idKeyPath[i + 1])
+                    .append("\", \"caCertPath\": \"").append(idKeyPath[i + 2].replace("\\", "\\\\"))
+                    .append("\"}");
+        }
+        json.append("}");
+        java.io.File file = java.io.File.createTempFile("kmsmap", ".json");
+        file.deleteOnExit();
+        Files.writeString(file.toPath(), json.toString());
+        return file.getAbsolutePath();
+    }
+
+    private static void setKmsProps() throws Exception {
+        System.setProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH, kmsMap("kid", "kid", "/unused.pem"));
+        System.setProperty(CrypkiConsts.PROP_KMS_KEY_ID, "kid");
+    }
+
+    private static void clearKmsProps() {
+        System.clearProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH);
+        System.clearProperty(CrypkiConsts.PROP_KMS_KEY_ID);
+    }
 
     @Test
     public void testFactoryWithInjectedClient() {
@@ -75,7 +107,8 @@ public class GcpKmsCrypkiTest {
     }
 
     @Test
-    public void testNewKmsClientUsesAdcClient() {
+    public void testNewKmsClientUsesAdcClient() throws Exception {
+        setKmsProps();
         KeyManagementServiceClient grpc = Mockito.mock(KeyManagementServiceClient.class);
         GcpKmsCrypkiSignerFactory factory = new GcpKmsCrypkiSignerFactory() {
             @Override
@@ -83,17 +116,35 @@ public class GcpKmsCrypkiTest {
                 return grpc;
             }
         };
-        assertNotNull(factory.createSigner());
-        assertNotNull(factory.create());
+        try {
+            assertNotNull(factory.createSigner());
+            assertNotNull(factory.create());
+        } finally {
+            clearKmsProps();
+        }
     }
 
     @Test
-    public void testNewKmsClientCallsCreate() {
+    public void testNewKmsClientRequiresMapAndDefaultKey() {
+        GcpKmsCrypkiSignerFactory factory = new GcpKmsCrypkiSignerFactory() {
+            @Override
+            KeyManagementServiceClient createKeyManagementServiceClient() {
+                return Mockito.mock(KeyManagementServiceClient.class);
+            }
+        };
+        expectThrows(CrypkiException.class, factory::createSigner);
+    }
+
+    @Test
+    public void testNewKmsClientCallsCreate() throws Exception {
+        setKmsProps();
         KeyManagementServiceClient grpc = Mockito.mock(KeyManagementServiceClient.class);
         try (org.mockito.MockedStatic<KeyManagementServiceClient> mocked =
                 Mockito.mockStatic(KeyManagementServiceClient.class)) {
             mocked.when(KeyManagementServiceClient::create).thenReturn(grpc);
             assertNotNull(new GcpKmsCrypkiSignerFactory().createSigner());
+        } finally {
+            clearKmsProps();
         }
     }
 
@@ -115,8 +166,8 @@ public class GcpKmsCrypkiTest {
         Files.writeString(certFile.toPath(), Crypto.convertToPEMFormat(ca));
 
         final String versionedKey = "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1";
-        GcpKmsClient client = new GcpKmsClient(grpc, certFile.getAbsolutePath());
-        assertEquals(client.sign(versionedKey, new byte[]{1}, "SHA256withRSA"),
+        GcpKmsClient client = new GcpKmsClient(grpc, kmsStore("k", "k", versionedKey, certFile.getAbsolutePath()));
+        assertEquals(client.sign("k", new byte[]{1}, "SHA256withRSA"),
                 new byte[]{4, 5});
         ArgumentCaptor<AsymmetricSignRequest> captor = ArgumentCaptor.forClass(AsymmetricSignRequest.class);
         Mockito.verify(grpc).asymmetricSign(captor.capture());
@@ -124,8 +175,8 @@ public class GcpKmsCrypkiTest {
         assertTrue(captor.getValue().hasDigest());
         assertTrue(captor.getValue().getDigest().hasSha256());
 
-        client.sign(versionedKey, new byte[]{1}, "SHA384withECDSA");
-        client.sign(versionedKey, new byte[]{1}, "SHA512withRSA");
+        client.sign("k", new byte[]{1}, "SHA384withECDSA");
+        client.sign("k", new byte[]{1}, "SHA512withRSA");
         assertEquals(GcpKmsClient.digestAlgorithm("SHA256withRSA"), "SHA-256");
         assertEquals(GcpKmsClient.digestAlgorithm("SHA384withECDSA"), "SHA-384");
         assertEquals(GcpKmsClient.digestAlgorithm("SHA512withRSA"), "SHA-512");
@@ -137,12 +188,15 @@ public class GcpKmsCrypkiTest {
         assertTrue(GcpKmsClient.toDigest(new byte[]{1}, "SHA512withRSA").hasSha512());
         expectThrows(CrypkiException.class, () -> GcpKmsClient.toDigest(null, "SHA256withRSA"));
         expectThrows(CrypkiException.class, () -> client.sign(
-                versionedKey, new byte[]{1}, "MD5withRSA"));
+                "k", new byte[]{1}, "MD5withRSA"));
 
-        assertNotNull(client.getPublicKey(versionedKey));
+        assertNotNull(client.getPublicKey("k"));
         assertNotNull(client.getCaCertificate("k"));
-        expectThrows(CrypkiException.class, () -> new GcpKmsClient(grpc, null).getCaCertificate("k"));
-        expectThrows(CrypkiException.class, () -> new GcpKmsClient(grpc, "/missing.pem").getCaCertificate("k"));
+        assertEquals(client.getCaCertificate("x509-key").getSubjectX500Principal(), ca.getSubjectX500Principal());
+        expectThrows(CrypkiException.class, () -> client.getCaCertificate("unknown"));
+        expectThrows(CrypkiException.class, () -> client.sign("unknown", new byte[]{1}, "SHA256withRSA"));
+        expectThrows(CrypkiException.class, () -> new GcpKmsClient(grpc,
+                kmsStore("k", "k", versionedKey, "/missing.pem")).getCaCertificate("k"));
         var tenantKey = Crypto.generateRSAPrivateKey(2048);
         X509Certificate tenantCa = Crypto.generateX509Certificate(Crypto.getPKCS10CertRequest(
                 Crypto.generateX509CSR(tenantKey, "CN=tenant-a,O=Athenz,C=US", null)),
@@ -150,14 +204,11 @@ public class GcpKmsCrypkiTest {
         java.io.File tenantCert = java.io.File.createTempFile("gtenant", ".pem");
         tenantCert.deleteOnExit();
         Files.writeString(tenantCert.toPath(), Crypto.convertToPEMFormat(tenantCa));
-        java.io.File mapFile = java.io.File.createTempFile("gcamap", ".json");
-        mapFile.deleteOnExit();
         final String tenantVersion = "projects/p/locations/l/keyRings/r/cryptoKeys/tenant-a/cryptoKeyVersions/1";
-        Files.writeString(mapFile.toPath(), "{ \"tenant-a-ca\": { \"keyId\": \"" + tenantVersion + "\","
-                + " \"caCertPath\": \"" + tenantCert.getAbsolutePath() + "\" } }\n");
-        System.setProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH, mapFile.getAbsolutePath());
-        try {
-            GcpKmsClient mapped = new GcpKmsClient(grpc, certFile.getAbsolutePath());
+        {
+            GcpKmsClient mapped = new GcpKmsClient(grpc, kmsStore("k",
+                    "k", versionedKey, certFile.getAbsolutePath(),
+                    "tenant-a-ca", tenantVersion, tenantCert.getAbsolutePath()));
             assertEquals(mapped.getCaCertificate("tenant-a-ca")
                     .getSubjectX500Principal(), tenantCa.getSubjectX500Principal());
             assertEquals(mapped.getCaCertificate("k").getSubjectX500Principal(), ca.getSubjectX500Principal());
@@ -171,35 +222,33 @@ public class GcpKmsCrypkiTest {
             mapped.getPublicKey("tenant-a-ca");
             Mockito.verify(grpc, Mockito.atLeastOnce()).getPublicKey(mappedPublicKey.capture());
             assertEquals(mappedPublicKey.getValue().getName(), tenantVersion);
-        } finally {
-            System.clearProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH);
         }
         Mockito.when(grpc.asymmetricSign(Mockito.any(AsymmetricSignRequest.class)))
                 .thenThrow(new RuntimeException("kms denied"));
-        expectThrows(CrypkiException.class, () -> client.sign(versionedKey,
+        expectThrows(CrypkiException.class, () -> client.sign("k",
                 new byte[]{1}, "SHA256withRSA"));
-        new GcpKmsClient(grpc);
     }
 
     @Test
-    public void testSigningAlgorithmDerivedFromKey() {
+    public void testSigningAlgorithmDerivedFromKey() throws Exception {
         KeyManagementServiceClient grpc = Mockito.mock(KeyManagementServiceClient.class);
         final String key = "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1";
         Mockito.when(grpc.getPublicKey(Mockito.any(GetPublicKeyRequest.class)))
                 .thenReturn(PublicKey.newBuilder().setAlgorithm(
                         CryptoKeyVersion.CryptoKeyVersionAlgorithm.EC_SIGN_P384_SHA384).build());
-        GcpKmsClient client = new GcpKmsClient(grpc);
-        assertEquals(client.getSigningAlgorithm(key), "SHA384withECDSA");
-        assertEquals(client.getSigningAlgorithm(key), "SHA384withECDSA");
+        GcpKmsClient client = new GcpKmsClient(grpc, kmsStore("k", "k", key, "/unused.pem",
+                "k2", key + "2", "/unused.pem", "k3", key + "3", "/unused.pem"));
+        assertEquals(client.getSigningAlgorithm("k"), "SHA384withECDSA");
+        assertEquals(client.getSigningAlgorithm("k"), "SHA384withECDSA");
         Mockito.verify(grpc, Mockito.times(1)).getPublicKey(Mockito.any(GetPublicKeyRequest.class));
 
         Mockito.when(grpc.getPublicKey(Mockito.any(GetPublicKeyRequest.class)))
                 .thenReturn(PublicKey.newBuilder().setAlgorithm(
                         CryptoKeyVersion.CryptoKeyVersionAlgorithm.EC_SIGN_ED25519).build());
-        expectThrows(CrypkiException.class, () -> client.getSigningAlgorithm(key + "2"));
+        expectThrows(CrypkiException.class, () -> client.getSigningAlgorithm("k2"));
         Mockito.when(grpc.getPublicKey(Mockito.any(GetPublicKeyRequest.class)))
                 .thenThrow(new RuntimeException("denied"));
-        expectThrows(CrypkiException.class, () -> client.getSigningAlgorithm(key + "3"));
+        expectThrows(CrypkiException.class, () -> client.getSigningAlgorithm("k3"));
     }
 
     @Test

@@ -88,9 +88,8 @@ deploying repo, not this module.
 5. The selected `CrypkiSigner` mints the leaf:
    - **HTTP:** POST `/sig/x509-cert/keys/{keyId}` on Go Crypki; GET for the CA.
    - **KMS:** `X509CertificateMinter` builds the TBS certificate; `KmsClient.sign`
-     produces the signature. The CA cert is loaded from
-     `athenz.crypki.kms.ca_cert_path`, or from the per-key map when
-     `x509CertSignerKeyId` is set.
+     produces the signature. Both the KMS key and the CA cert come from the
+     entry in `athenz.crypki.kms.ca_cert_map_path` for the signer key id.
    - **HSM:** same minter, but `HsmClient.getSigningKey(keyId)` supplies a
      `SigningKey` whose private key never leaves the module. The CA comes
      from `athenz.crypki.hsm.ca_cert_path`, or from the per-key map when
@@ -141,9 +140,9 @@ HTTP (Go Crypki) — same properties as before:
 
 KMS / HSM:
 
-- `athenz.crypki.kms.key_id`
-- `athenz.crypki.kms.ca_cert_path` (default CA when the key id is not in the map)
-- `athenz.crypki.kms.ca_cert_map_path` (optional JSON; the signer key id from the request is looked up here as is, including the generic `x509-key`, and an unmapped `x509-key` falls back to `athenz.crypki.kms.key_id`: Athenz signer key id → CA PEM path, or `{ "keyId": "<cloud key>", "caCertPath": "<pem>" }`. GCP requires the object form with a CryptoKeyVersion `keyId`.)
+- `athenz.crypki.kms.ca_cert_map_path` (**required**, JSON object). Every signer key id that ZTS may use needs an entry with both values: `"<athenz signer key id>": { "keyId": "<cloud key>", "caCertPath": "<ca pem>" }`. `keyId` is an AWS alias, UUID or ARN, or a full GCP CryptoKeyVersion resource name. An id with no entry is rejected.
+- `athenz.crypki.kms.key_id` (**required**). The default Athenz signer key id, used when the request has none or sends the generic `x509-key`. It must be a key in the map, otherwise startup fails. If the map has its own `x509-key` entry, that entry is used for `x509-key` requests instead.
+- `athenz.crypki.kms.ca_cert_path` is no longer used; put each CA in the map.
 - **New IAM permissions:** the signing algorithm is read from the key on first use (then cached). AWS needs `kms:GetPublicKey` in addition to `kms:Sign`. GCP needs `cloudkms.cryptoKeyVersions.viewPublicKey` in addition to `cloudkms.cryptoKeyVersions.useToSign`. Sign-only policies fail after upgrading until these are added.
 - Leave `athenz.zts.x509_ca_cert_fname` unset for per-tenant CAs. If that file is set, ZTS returns it for every request before asking the signer, so clients get the default bundle with a tenant leaf. Use `athenz.zts.x509_ca_cert_keyid_fname` (`key-id:bundle-path,...`) to preload per-key CA PEMs instead. ZTS caches each signer CA until restart, so rotating a tenant CA PEM requires a ZTS restart.
 - The signing algorithm is derived from the KMS key itself (RSA keys use `SHA256withRSA`; EC keys use the hash matching the curve), so it is not configurable

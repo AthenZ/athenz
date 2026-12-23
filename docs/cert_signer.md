@@ -195,9 +195,8 @@ Backend factory classes:
 
 KMS settings:
 
-* `athenz.crypki.kms.key_id` — default signer key (AWS alias/UUID, or a GCP CryptoKeyVersion resource)
-* `athenz.crypki.kms.ca_cert_path` — default CA PEM
-* `athenz.crypki.kms.ca_cert_map_path` — optional JSON map for per-tenant CAs
+* `athenz.crypki.kms.ca_cert_map_path` — required JSON map: `"<signer key id>": { "keyId": "<AWS alias/UUID/ARN or full GCP CryptoKeyVersion resource name>", "caCertPath": "<CA PEM>" }`. Each signer key id used by ZTS needs an entry, and ids without one are rejected
+* `athenz.crypki.kms.key_id` — required default signer key id (used for empty or `x509-key` requests). It must be a key in the map, otherwise startup fails
 * The signing algorithm is derived from the KMS key itself (RSA keys use `SHA256withRSA`; EC keys use the hash matching the curve), so it is not configurable. This requires `kms:GetPublicKey` (AWS) or `cloudkms.cryptoKeyVersions.viewPublicKey` (GCP) in addition to the signing permission
 
 CloudHSM settings:

@@ -21,7 +21,6 @@ import com.google.cloud.kms.v1.GetPublicKeyRequest;
 import com.google.cloud.kms.v1.KeyManagementServiceClient;
 import com.google.protobuf.ByteString;
 import com.yahoo.athenz.auth.util.Crypto;
-import com.yahoo.athenz.crypki.CrypkiConsts;
 import com.yahoo.athenz.crypki.CrypkiException;
 import com.yahoo.athenz.crypki.kms.KmsCaCertificateStore;
 import com.yahoo.athenz.crypki.kms.KmsClient;
@@ -47,10 +46,9 @@ public class GcpKmsClient implements KmsClient {
         this.caCertificates = KmsCaCertificateStore.fromProperties();
     }
 
-    public GcpKmsClient(KeyManagementServiceClient client, String caCertPath) {
+    public GcpKmsClient(KeyManagementServiceClient client, KmsCaCertificateStore caCertificates) {
         this.client = client;
-        this.caCertificates = new KmsCaCertificateStore(caCertPath,
-                System.getProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH));
+        this.caCertificates = caCertificates;
     }
 
     @Override
