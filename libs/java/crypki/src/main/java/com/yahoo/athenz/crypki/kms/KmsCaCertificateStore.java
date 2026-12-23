@@ -33,14 +33,16 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Resolves the CA PEM (and optional backend key id) for an Athenz
- * {@code x509CertSignerKeyId}. ZTS request fields use SimpleName
- * ({@code tenant-a-ca}); they cannot be {@code alias/...} or GCP resource
- * names. Domain/service metadata stores the same field as String.
- * KMS and CloudHSM share this JSON shape. A single default path
- * keeps current deployments working. An optional JSON map lets each
- * tenant key id load its own CA PEM and, when needed, the real KMS key
- * id or CloudHSM label.
+ * Resolves the CA PEM and backend key for an Athenz {@code x509CertSignerKeyId}.
+ * ZTS request fields use SimpleName ({@code tenant-a-ca}); they cannot be
+ * {@code alias/...} or GCP resource names. Domain/service metadata stores
+ * the same field as String. KMS and CloudHSM share the JSON map shape
+ * {@code id -> {keyId, caCertPath}}.
+ *
+ * <p>KMS stores ({@link #forKms}) are strict: the map is required, every
+ * entry needs both {@code keyId} and {@code caCertPath}, the default id
+ * must be a map key, and an id with no entry is rejected (400). CloudHSM
+ * stores are lenient: an optional map plus a default CA path and label.
  *
  * <p>CA PEMs are loaded once and cached for the process lifetime. ZTS
  * {@code InstanceCertManager} also caches {@code getCACertificate} per
@@ -55,13 +57,18 @@ public class KmsCaCertificateStore {
 
     private final String defaultCertPath;
     private final String missingDefaultProp;
+    private final String defaultKeyId;
     private final Map<String, Mapping> mappings;
     private final Map<String, X509Certificate> cache = new ConcurrentHashMap<>();
 
+    /**
+     * KMS: the map is required, every entry needs both {@code keyId} and
+     * {@code caCertPath}, and {@code athenz.crypki.kms.key_id} must be one of
+     * its keys. See {@link #forKms(String, String)}.
+     */
     public static KmsCaCertificateStore fromProperties() {
-        return new KmsCaCertificateStore(
-                System.getProperty(CrypkiConsts.PROP_KMS_CA_CERT_PATH),
-                System.getProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH));
+        return forKms(System.getProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH),
+                System.getProperty(CrypkiConsts.PROP_KMS_KEY_ID));
     }
 
     public static KmsCaCertificateStore fromHsmProperties() {
@@ -71,13 +78,49 @@ public class KmsCaCertificateStore {
                 CrypkiConsts.PROP_HSM_CA_CERT_PATH);
     }
 
+    /**
+     * Strict store for the KMS signers. Every signer key id must have a map
+     * entry giving both the KMS key and its CA, so the key and CA can never
+     * come from different sources. An empty id, or {@code x509-key} without an
+     * entry of its own, resolves to {@code defaultKeyId}.
+     */
+    public static KmsCaCertificateStore forKms(String mapPath, String defaultKeyId) {
+        if (StringUtil.isEmpty(mapPath)) {
+            throw new CrypkiException("Missing " + CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH);
+        }
+        if (StringUtil.isEmpty(defaultKeyId)) {
+            throw new CrypkiException("Missing " + CrypkiConsts.PROP_KMS_KEY_ID);
+        }
+        KmsCaCertificateStore store = new KmsCaCertificateStore(null, mapPath,
+                CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH, defaultKeyId);
+        if (store.mappings.isEmpty()) {
+            throw new CrypkiException("CA certificate map is empty: " + mapPath);
+        }
+        store.mappings.forEach((id, mapping) -> {
+            if (StringUtil.isEmpty(mapping.cloudKeyId)) {
+                throw new CrypkiException("CA map entry for " + id + " is missing keyId: " + mapPath);
+            }
+        });
+        if (!store.mappings.containsKey(defaultKeyId)) {
+            throw new CrypkiException(CrypkiConsts.PROP_KMS_KEY_ID + " " + defaultKeyId
+                    + " is not a key in the CA certificate map " + mapPath);
+        }
+        return store;
+    }
+
     public KmsCaCertificateStore(String defaultCertPath, String mapPath) {
-        this(defaultCertPath, mapPath, CrypkiConsts.PROP_KMS_CA_CERT_PATH);
+        this(defaultCertPath, mapPath, "default CA certificate path");
     }
 
     public KmsCaCertificateStore(String defaultCertPath, String mapPath, String missingDefaultProp) {
+        this(defaultCertPath, mapPath, missingDefaultProp, null);
+    }
+
+    private KmsCaCertificateStore(String defaultCertPath, String mapPath, String missingDefaultProp,
+            String defaultKeyId) {
         this.defaultCertPath = defaultCertPath;
         this.missingDefaultProp = missingDefaultProp;
+        this.defaultKeyId = defaultKeyId;
         this.mappings = loadMap(mapPath);
     }
 
@@ -90,30 +133,51 @@ public class KmsCaCertificateStore {
     }
 
     /**
-     * Cloud KMS key id for this Athenz signer id. Object map entries may
-     * set {@code keyId}; otherwise the requested id is returned unchanged.
+     * Strict (KMS) stores only: an empty id, or the generic {@code x509-key}
+     * with no map entry of its own, becomes the configured default id. That
+     * id is then looked up in the map like any other, so the signing key and
+     * the CA always come from the same entry.
      */
-    public String resolveCloudKeyId(String keyId) {
-        if (!StringUtil.isEmpty(keyId)) {
-            Mapping mapped = mappings.get(keyId);
-            if (mapped != null && !StringUtil.isEmpty(mapped.cloudKeyId)) {
-                return mapped.cloudKeyId;
-            }
+    String effectiveId(String keyId) {
+        if (defaultKeyId != null && (StringUtil.isEmpty(keyId)
+                || (CrypkiConsts.DEFAULT_KEY_ID.equals(keyId) && !mappings.containsKey(keyId)))) {
+            return defaultKeyId;
         }
         return keyId;
     }
 
+    /**
+     * Backend key for this Athenz signer id. The map entry's {@code keyId}
+     * when there is one. Strict stores reject an id with no entry; lenient
+     * (HSM) stores return it unchanged.
+     */
+    public String resolveCloudKeyId(String keyId) {
+        final String id = effectiveId(keyId);
+        Mapping mapped = lookup(id);
+        if (mapped != null && !StringUtil.isEmpty(mapped.cloudKeyId)) {
+            return mapped.cloudKeyId;
+        }
+        return id;
+    }
+
     String resolvePath(String keyId) {
-        if (!StringUtil.isEmpty(keyId)) {
-            Mapping mapped = mappings.get(keyId);
-            if (mapped != null && !StringUtil.isEmpty(mapped.caCertPath)) {
-                return mapped.caCertPath;
-            }
+        final String id = effectiveId(keyId);
+        Mapping mapped = lookup(id);
+        if (mapped != null && !StringUtil.isEmpty(mapped.caCertPath)) {
+            return mapped.caCertPath;
         }
         if (StringUtil.isEmpty(defaultCertPath)) {
             throw new CrypkiException("Missing " + missingDefaultProp + " for key " + keyId);
         }
         return defaultCertPath;
+    }
+
+    private Mapping lookup(String id) {
+        Mapping mapped = StringUtil.isEmpty(id) ? null : mappings.get(id);
+        if (mapped == null && defaultKeyId != null) {
+            throw new CrypkiException(400, "Signer key id " + id + " is not in the CA certificate map");
+        }
+        return mapped;
     }
 
     public Map<String, String> getCertPathsByKeyId() {

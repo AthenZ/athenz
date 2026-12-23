@@ -198,7 +198,7 @@ public class InstanceCertManagerTest {
 
         CertSigner certSigner = Mockito.mock(com.yahoo.athenz.common.server.cert.CertSigner.class, Mockito.CALLS_REAL_METHODS);
         when(certSigner.generateX509Certificate(any(), any(), any(), any(), anyInt(), any(), any()))
-                .thenThrow(new ServerResourceException(400, "invalid get request"));
+                .thenThrow(new ServerResourceException(500, "signer unavailable"));
         when(certSigner.getCACertificate(any(), any()))
                 .thenThrow(new ServerResourceException(400, "invalid ca request"));
 
@@ -211,6 +211,43 @@ public class InstanceCertManagerTest {
         instanceManager.shutdown();
     }
     
+    @Test
+    public void testGenerateX509CertificateClientErrorIsReturned() throws ServerResourceException {
+
+        CertSigner certSigner = Mockito.mock(com.yahoo.athenz.common.server.cert.CertSigner.class, Mockito.CALLS_REAL_METHODS);
+        when(certSigner.generateX509Certificate(any(), any(), any(), any(), anyInt(), any(), any()))
+                .thenThrow(new ServerResourceException(400, "unknown signer key id"));
+
+        InstanceCertManager instanceManager = new InstanceCertManager(null, null, null, new DynamicConfigBoolean(false));
+        instanceManager.setCertSigner(certSigner);
+
+        try {
+            instanceManager.generateX509Certificate("aws", "us-west-2", "csr", "sign", 0,
+                    Priority.Unspecified_priority, "unknown");
+            fail();
+        } catch (com.yahoo.athenz.zts.ResourceException ex) {
+            assertEquals(ex.getCode(), 400);
+            assertTrue(ex.getMessage().contains("unknown signer key id"));
+        }
+        try {
+            instanceManager.generateIdentity("aws", "us-west-2", "csr", "cn", "sign", 0,
+                    Priority.Unspecified_priority, "unknown");
+            fail();
+        } catch (com.yahoo.athenz.zts.ResourceException ex) {
+            assertEquals(ex.getCode(), 400);
+        }
+
+        // other codes from the signer's backend are not passed to the client
+
+        for (int code : new int[]{401, 403, 404, 409}) {
+            Mockito.doThrow(new ServerResourceException(code, "backend rejected")).when(certSigner)
+                    .generateX509Certificate(any(), any(), any(), any(), anyInt(), any(), any());
+            assertNull(instanceManager.generateX509Certificate("aws", "us-west-2", "csr", "sign", 0,
+                    Priority.Unspecified_priority, "unknown"));
+        }
+        instanceManager.shutdown();
+    }
+
     @Test
     public void testGenerateIdentityEmptyCert() throws ServerResourceException {
         
@@ -314,7 +351,7 @@ public class InstanceCertManagerTest {
                 Priority.High, null, signerAttrs));
 
         instanceManager.setCertSigner(new CapturingCertSigner("cert",
-                new ServerResourceException(400, "invalid request")));
+                new ServerResourceException(500, "signer failure")));
         assertNull(instanceManager.generateIdentity("aws", null, "csr", "cn", null, 0,
                 Priority.High, null, signerAttrs));
         instanceManager.shutdown();

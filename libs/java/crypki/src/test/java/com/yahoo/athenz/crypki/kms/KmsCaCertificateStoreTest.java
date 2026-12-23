@@ -191,28 +191,6 @@ public class KmsCaCertificateStoreTest {
     }
 
     @Test
-    public void testFromProperties() throws Exception {
-        X509Certificate ca = selfSigned("CN=prop-ca");
-        X509Certificate tenant = selfSigned("CN=prop-tenant");
-        String path = writePem(ca);
-        String tenantPath = writePem(tenant);
-        String mapPath = writeMap("{ \"tenant-a-ca\": \"" + jsonPath(tenantPath) + "\" }\n");
-        System.setProperty(CrypkiConsts.PROP_KMS_CA_CERT_PATH, path);
-        System.setProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH, mapPath);
-        try {
-            KmsCaCertificateStore store = KmsCaCertificateStore.fromProperties();
-            assertEquals(store.get("alias/x").getSubjectX500Principal(),
-                    ca.getSubjectX500Principal());
-            assertEquals(store.get("tenant-a-ca").getSubjectX500Principal(),
-                    tenant.getSubjectX500Principal());
-            assertEquals(store.resolveCloudKeyId("tenant-a-ca"), "tenant-a-ca");
-        } finally {
-            System.clearProperty(CrypkiConsts.PROP_KMS_CA_CERT_PATH);
-            System.clearProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH);
-        }
-    }
-
-    @Test
     public void testFromHsmProperties() throws Exception {
         X509Certificate ca = selfSigned("CN=hsm-ca");
         X509Certificate tenant = selfSigned("CN=hsm-tenant");
@@ -261,5 +239,77 @@ public class KmsCaCertificateStoreTest {
 
     private static String jsonPath(String path) {
         return path.replace("\\", "\\\\");
+    }
+
+    private String kmsMap(String... idKeyPath) throws Exception {
+        StringBuilder json = new StringBuilder("{");
+        for (int i = 0; i < idKeyPath.length; i += 3) {
+            if (i > 0) {
+                json.append(",");
+            }
+            json.append("\"").append(idKeyPath[i]).append("\": {\"keyId\": \"").append(idKeyPath[i + 1])
+                    .append("\", \"caCertPath\": \"").append(jsonPath(idKeyPath[i + 2])).append("\"}");
+        }
+        return writeMap(json.append("}").toString());
+    }
+
+    @Test
+    public void testKmsStoreResolvesKeyAndCaFromSameEntry() throws Exception {
+        X509Certificate athenzCa = selfSigned("CN=athenz-ca");
+        X509Certificate tenantCa = selfSigned("CN=tenant");
+        KmsCaCertificateStore store = KmsCaCertificateStore.forKms(kmsMap(
+                "athenz-ca", "arn:real/key", writePem(athenzCa),
+                "tenant-a-ca", "arn:tenant/key", writePem(tenantCa)), "athenz-ca");
+        for (String id : new String[]{"x509-key", "", null, "athenz-ca"}) {
+            assertEquals(store.resolveCloudKeyId(id), "arn:real/key");
+            assertEquals(store.get(id).getSubjectX500Principal(), athenzCa.getSubjectX500Principal());
+        }
+        assertEquals(store.resolveCloudKeyId("tenant-a-ca"), "arn:tenant/key");
+        assertEquals(store.get("tenant-a-ca").getSubjectX500Principal(), tenantCa.getSubjectX500Principal());
+        expectThrows(CrypkiException.class, () -> store.resolveCloudKeyId("unknown"));
+        expectThrows(CrypkiException.class, () -> store.get("unknown"));
+    }
+
+    @Test
+    public void testKmsStoreOwnX509KeyEntryWins() throws Exception {
+        X509Certificate def = selfSigned("CN=default");
+        X509Certificate own = selfSigned("CN=own");
+        KmsCaCertificateStore store = KmsCaCertificateStore.forKms(kmsMap(
+                "athenz-ca", "arn:real/key", writePem(def),
+                "x509-key", "arn:own/key", writePem(own)), "athenz-ca");
+        assertEquals(store.resolveCloudKeyId("x509-key"), "arn:own/key");
+        assertEquals(store.get("x509-key").getSubjectX500Principal(), own.getSubjectX500Principal());
+        assertEquals(store.resolveCloudKeyId(null), "arn:real/key");
+    }
+
+    @Test
+    public void testKmsStoreValidation() throws Exception {
+        String pem = writePem(selfSigned("CN=v"));
+        String map = kmsMap("athenz-ca", "arn:real/key", pem);
+        expectThrows(CrypkiException.class, () -> KmsCaCertificateStore.forKms(null, "athenz-ca"));
+        expectThrows(CrypkiException.class, () -> KmsCaCertificateStore.forKms("", "athenz-ca"));
+        expectThrows(CrypkiException.class, () -> KmsCaCertificateStore.forKms(map, null));
+        expectThrows(CrypkiException.class, () -> KmsCaCertificateStore.forKms(map, ""));
+        expectThrows(CrypkiException.class, () -> KmsCaCertificateStore.forKms(map, "not-in-map"));
+        expectThrows(CrypkiException.class, () -> KmsCaCertificateStore.forKms(writeMap("{}"), "athenz-ca"));
+        expectThrows(CrypkiException.class, () -> KmsCaCertificateStore.forKms(
+                writeMap("{ \"athenz-ca\": \"" + jsonPath(pem) + "\" }"), "athenz-ca"));
+        expectThrows(CrypkiException.class, () -> KmsCaCertificateStore.forKms(
+                writeMap("{ \"athenz-ca\": { \"keyId\": \"\", \"caCertPath\": \"" + jsonPath(pem) + "\" } }"),
+                "athenz-ca"));
+    }
+
+    @Test
+    public void testKmsFromProperties() throws Exception {
+        System.setProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH,
+                kmsMap("athenz-ca", "arn:real/key", writePem(selfSigned("CN=p"))));
+        System.setProperty(CrypkiConsts.PROP_KMS_KEY_ID, "athenz-ca");
+        try {
+            assertEquals(KmsCaCertificateStore.fromProperties().resolveCloudKeyId("x509-key"), "arn:real/key");
+        } finally {
+            System.clearProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH);
+            System.clearProperty(CrypkiConsts.PROP_KMS_KEY_ID);
+        }
+        expectThrows(CrypkiException.class, KmsCaCertificateStore::fromProperties);
     }
 }

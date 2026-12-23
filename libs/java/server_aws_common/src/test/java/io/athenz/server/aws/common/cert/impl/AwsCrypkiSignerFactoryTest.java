@@ -51,6 +51,7 @@ import java.security.Security;
 import java.security.cert.X509Certificate;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
@@ -135,7 +136,7 @@ public class AwsCrypkiSignerFactoryTest {
                 new org.bouncycastle.asn1.x500.X500Name("CN=ca,O=Athenz,C=US"), 60, true);
         Files.writeString(certFile.toPath(), Crypto.convertToPEMFormat(ca));
 
-        AwsKmsClient client = new AwsKmsClient(aws, certFile.getAbsolutePath());
+        AwsKmsClient client = new AwsKmsClient(aws, kmsStore("kid", "kid", "kid", certFile.getAbsolutePath()));
         assertEquals(client.sign("kid", new byte[]{9}, "SHA256withRSA"), new byte[]{1, 2, 3});
         assertEquals(AwsKmsClient.toAwsKeyId("kid"), "alias/kid");
         assertEquals(AwsKmsClient.toAwsKeyId("alias/athenz-crypki-ca"), "alias/athenz-crypki-ca");
@@ -169,8 +170,12 @@ public class AwsCrypkiSignerFactoryTest {
         assertEquals(AwsKmsClient.toAwsAlgorithm("SHA512withRSAandMGF1"), SigningAlgorithmSpec.RSASSA_PSS_SHA_512);
         expectThrows(CrypkiException.class, () -> AwsKmsClient.toAwsAlgorithm(null));
         expectThrows(CrypkiException.class, () -> AwsKmsClient.toAwsAlgorithm("SHA1withRSA"));
-        expectThrows(CrypkiException.class, () -> new AwsKmsClient(aws, null).getCaCertificate("kid"));
-        expectThrows(CrypkiException.class, () -> new AwsKmsClient(aws, "/missing.pem").getCaCertificate("kid"));
+        assertEquals(client.getCaCertificate("x509-key").getSubjectX500Principal().getName(),
+                ca.getSubjectX500Principal().getName());
+        expectThrows(CrypkiException.class, () -> client.getCaCertificate("unknown"));
+        expectThrows(CrypkiException.class, () -> client.sign("unknown", new byte[]{9}, "SHA256withRSA"));
+        expectThrows(CrypkiException.class,
+                () -> new AwsKmsClient(aws, kmsStore("kid", "kid", "kid", "/missing.pem")).getCaCertificate("kid"));
 
         var tenantKey = Crypto.generateRSAPrivateKey(2048);
         X509Certificate tenantCa = Crypto.generateX509Certificate(Crypto.getPKCS10CertRequest(
@@ -179,21 +184,14 @@ public class AwsCrypkiSignerFactoryTest {
         java.io.File tenantCert = java.io.File.createTempFile("tenantca", ".pem");
         tenantCert.deleteOnExit();
         Files.writeString(tenantCert.toPath(), Crypto.convertToPEMFormat(tenantCa));
-        java.io.File mapFile = java.io.File.createTempFile("camap", ".json");
-        mapFile.deleteOnExit();
-        Files.writeString(mapFile.toPath(), "{ \"tenant-a-ca\": { \"keyId\": \"alias/tenant-a-ca\","
-                + " \"caCertPath\": \"" + tenantCert.getAbsolutePath() + "\" } }\n");
-        System.setProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH, mapFile.getAbsolutePath());
-        try {
-            AwsKmsClient mapped = new AwsKmsClient(aws, certFile.getAbsolutePath());
-            assertEquals(mapped.getCaCertificate("tenant-a-ca").getSubjectX500Principal().getName(),
-                    tenantCa.getSubjectX500Principal().getName());
-            assertEquals(mapped.getCaCertificate("alias/other").getSubjectX500Principal().getName(),
-                    ca.getSubjectX500Principal().getName());
-            mapped.sign("tenant-a-ca", new byte[]{9}, "SHA256withRSA");
-        } finally {
-            System.clearProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH);
-        }
+        AwsKmsClient mapped = new AwsKmsClient(aws, kmsStore("kid",
+                "kid", "kid", certFile.getAbsolutePath(),
+                "tenant-a-ca", "alias/tenant-a-ca", tenantCert.getAbsolutePath()));
+        assertEquals(mapped.getCaCertificate("tenant-a-ca").getSubjectX500Principal().getName(),
+                tenantCa.getSubjectX500Principal().getName());
+        assertEquals(mapped.getCaCertificate("kid").getSubjectX500Principal().getName(),
+                ca.getSubjectX500Principal().getName());
+        mapped.sign("tenant-a-ca", new byte[]{9}, "SHA256withRSA");
         assertEquals(AwsKmsClient.publicKeyAlgorithm(KeySpec.RSA_2048, pair.getPublic().getEncoded()), "RSA");
         assertEquals(AwsKmsClient.publicKeyAlgorithm(KeySpec.ECC_NIST_P256, pair.getPublic().getEncoded()), "EC");
         assertEquals(AwsKmsClient.encodedKeyAlgorithm(pair.getPublic().getEncoded()), "RSA");
@@ -210,7 +208,7 @@ public class AwsCrypkiSignerFactoryTest {
                 GetPublicKeyResponse.builder()
                         .keySpec(KeySpec.ECC_NIST_P256)
                         .publicKey(SdkBytes.fromByteArray(pair.getPublic().getEncoded())).build());
-        AwsKmsClient client = new AwsKmsClient(aws, null);
+        AwsKmsClient client = new AwsKmsClient(aws, kmsStore("kid", "kid", "kid", "/unused.pem"));
         assertEquals(client.getPublicKey("kid").getAlgorithm(), "EC");
         assertEquals(AwsKmsClient.encodedKeyAlgorithm(pair.getPublic().getEncoded()), "EC");
         assertEquals(AwsKmsClient.encodedKeyAlgorithm(new byte[]{1, 2, 3}), "RSA");
@@ -312,14 +310,22 @@ public class AwsCrypkiSignerFactoryTest {
                 software.amazon.awssdk.services.kms.KmsClient.class);
         Mockito.when(aws.getPublicKey(Mockito.any(GetPublicKeyRequest.class))).thenReturn(
                 GetPublicKeyResponse.builder().publicKey(SdkBytes.fromByteArray(new byte[]{1, 2, 3})).build());
-        AwsKmsClient client = new AwsKmsClient(aws, null);
+        AwsKmsClient client = new AwsKmsClient(aws, kmsStore("kid", "kid", "kid", "/unused.pem"));
         expectThrows(CrypkiException.class, () -> client.getPublicKey("kid"));
 
         try (MockedStatic<software.amazon.awssdk.services.kms.KmsClient> mocked =
                 Mockito.mockStatic(software.amazon.awssdk.services.kms.KmsClient.class)) {
             mocked.when(software.amazon.awssdk.services.kms.KmsClient::create).thenReturn(aws);
-            assertNotNull(new AwsKmsClient());
-            assertNotNull(new AwsKmsCrypkiSignerFactory().newKmsClient());
+            expectThrows(CrypkiException.class, AwsKmsClient::new);
+            System.setProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH, kmsMap("kid", "kid", "/unused.pem"));
+            System.setProperty(CrypkiConsts.PROP_KMS_KEY_ID, "kid");
+            try {
+                assertNotNull(new AwsKmsClient());
+                assertNotNull(new AwsKmsCrypkiSignerFactory().newKmsClient());
+            } finally {
+                System.clearProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH);
+                System.clearProperty(CrypkiConsts.PROP_KMS_KEY_ID);
+            }
         }
     }
 
@@ -745,7 +751,52 @@ public class AwsCrypkiSignerFactoryTest {
         return file.getAbsolutePath();
     }
 
+    private static KmsCaCertificateStore kmsStore(String defaultId, String... idKeyPath) throws Exception {
+        return KmsCaCertificateStore.forKms(kmsMap(idKeyPath), defaultId);
+    }
+
+    private static String kmsMap(String... idKeyPath) throws Exception {
+        StringBuilder json = new StringBuilder("{");
+        for (int i = 0; i < idKeyPath.length; i += 3) {
+            if (i > 0) {
+                json.append(",");
+            }
+            json.append("\"").append(idKeyPath[i]).append("\": {\"keyId\": \"").append(idKeyPath[i + 1])
+                    .append("\", \"caCertPath\": \"").append(jsonPath(idKeyPath[i + 2])).append("\"}");
+        }
+        json.append("}");
+        java.io.File file = java.io.File.createTempFile("kmsmap", ".json");
+        file.deleteOnExit();
+        Files.writeString(file.toPath(), json.toString());
+        return file.getAbsolutePath();
+    }
+
     private static String jsonPath(String path) {
         return path.replace("\\", "\\\\");
+    }
+
+    @Test
+    public void testSigningAlgorithmDerivedFromKeySpec() throws Exception {
+        software.amazon.awssdk.services.kms.KmsClient aws = Mockito.mock(
+                software.amazon.awssdk.services.kms.KmsClient.class);
+        Mockito.when(aws.getPublicKey(Mockito.any(GetPublicKeyRequest.class))).thenReturn(
+                GetPublicKeyResponse.builder().keySpec(KeySpec.ECC_NIST_P384).build());
+        AwsKmsClient client = new AwsKmsClient(aws, kmsStore("kid", "kid", "kid", "/unused.pem",
+                "other", "other", "/unused.pem"));
+        assertEquals(client.getSigningAlgorithm("kid"), "SHA384withECDSA");
+        assertEquals(client.getSigningAlgorithm("kid"), "SHA384withECDSA");
+        Mockito.verify(aws, Mockito.times(1)).getPublicKey(Mockito.any(GetPublicKeyRequest.class));
+
+        Mockito.when(aws.getPublicKey(Mockito.any(GetPublicKeyRequest.class)))
+                .thenThrow(new RuntimeException("denied"));
+        expectThrows(CrypkiException.class, () -> client.getSigningAlgorithm("other"));
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_2048), "SHA256withRSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_3072), "SHA256withRSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.RSA_4096), "SHA256withRSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.ECC_NIST_P256), "SHA256withECDSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.ECC_SECG_P256_K1), "SHA256withECDSA");
+        assertEquals(AwsKmsClient.jcaAlgorithm(KeySpec.ECC_NIST_P521), "SHA512withECDSA");
+        expectThrows(CrypkiException.class, () -> AwsKmsClient.jcaAlgorithm(KeySpec.SM2));
+        expectThrows(CrypkiException.class, () -> AwsKmsClient.jcaAlgorithm(null));
     }
 }

@@ -29,4 +29,12 @@ public interface KmsClient {
     PublicKey getPublicKey(String keyId);
 
     X509Certificate getCaCertificate(String keyId);
+
+    /**
+     * JCA signature algorithm (for example {@code SHA256withECDSA}) that
+     * matches the KMS key behind this signer key id. Implementations must
+     * throw {@link com.yahoo.athenz.crypki.CrypkiException} for a key they
+     * cannot sign certificates with.
+     */
+    String getSigningAlgorithm(String keyId);
 }

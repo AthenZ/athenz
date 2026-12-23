@@ -21,7 +21,6 @@ import com.google.cloud.kms.v1.GetPublicKeyRequest;
 import com.google.cloud.kms.v1.KeyManagementServiceClient;
 import com.google.protobuf.ByteString;
 import com.yahoo.athenz.auth.util.Crypto;
-import com.yahoo.athenz.crypki.CrypkiConsts;
 import com.yahoo.athenz.crypki.CrypkiException;
 import com.yahoo.athenz.crypki.kms.KmsCaCertificateStore;
 import com.yahoo.athenz.crypki.kms.KmsClient;
@@ -30,6 +29,8 @@ import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.cert.X509Certificate;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * GCP Cloud KMS implementation of the Crypki {@link KmsClient} SPI.
@@ -38,16 +39,16 @@ public class GcpKmsClient implements KmsClient {
 
     private final KeyManagementServiceClient client;
     private final KmsCaCertificateStore caCertificates;
+    private final Map<String, String> signingAlgorithms = new ConcurrentHashMap<>();
 
     public GcpKmsClient(KeyManagementServiceClient client) {
         this.client = client;
         this.caCertificates = KmsCaCertificateStore.fromProperties();
     }
 
-    public GcpKmsClient(KeyManagementServiceClient client, String caCertPath) {
+    public GcpKmsClient(KeyManagementServiceClient client, KmsCaCertificateStore caCertificates) {
         this.client = client;
-        this.caCertificates = new KmsCaCertificateStore(caCertPath,
-                System.getProperty(CrypkiConsts.PROP_KMS_CA_CERT_MAP_PATH));
+        this.caCertificates = caCertificates;
     }
 
     @Override
@@ -97,6 +98,58 @@ public class GcpKmsClient implements KmsClient {
             return "SHA-256";
         }
         throw new CrypkiException("Unsupported KMS signing algorithm: " + signingAlgorithm);
+    }
+
+    /**
+     * Derived from the algorithm in the GetPublicKey response, which needs
+     * {@code cloudkms.cryptoKeyVersions.viewPublicKey} in addition to the
+     * signing permission, and cached, since it is immutable for a key version. The key id must be a full
+     * {@code .../cryptoKeyVersions/<n>} name.
+     */
+    @Override
+    public String getSigningAlgorithm(String keyId) {
+        final String cloudKeyId = caCertificates.resolveCloudKeyId(keyId);
+        String cached = signingAlgorithms.get(cloudKeyId);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            String algorithm = client.getPublicKey(GetPublicKeyRequest.newBuilder()
+                    .setName(cloudKeyId).build()).getAlgorithm().name();
+            String jca = jcaAlgorithm(algorithm);
+            signingAlgorithms.put(cloudKeyId, jca);
+            return jca;
+        } catch (CrypkiException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new CrypkiException("GCP KMS key algorithm lookup failed for " + keyId
+                    + ": " + ex.getMessage(), ex);
+        }
+    }
+
+    static String jcaAlgorithm(String kmsAlgorithm) {
+        switch (kmsAlgorithm) {
+            case "RSA_SIGN_PKCS1_2048_SHA256":
+            case "RSA_SIGN_PKCS1_3072_SHA256":
+            case "RSA_SIGN_PKCS1_4096_SHA256":
+                return "SHA256withRSA";
+            case "RSA_SIGN_PKCS1_4096_SHA512":
+                return "SHA512withRSA";
+            case "RSA_SIGN_PSS_2048_SHA256":
+            case "RSA_SIGN_PSS_3072_SHA256":
+            case "RSA_SIGN_PSS_4096_SHA256":
+                return "SHA256withRSAandMGF1";
+            case "RSA_SIGN_PSS_4096_SHA512":
+                return "SHA512withRSAandMGF1";
+            case "EC_SIGN_P256_SHA256":
+            case "EC_SIGN_SECP256K1_SHA256":
+                return "SHA256withECDSA";
+            case "EC_SIGN_P384_SHA384":
+                return "SHA384withECDSA";
+            default:
+                throw new CrypkiException("Unsupported GCP KMS key algorithm for certificate signing: "
+                        + kmsAlgorithm);
+        }
     }
 
     @Override

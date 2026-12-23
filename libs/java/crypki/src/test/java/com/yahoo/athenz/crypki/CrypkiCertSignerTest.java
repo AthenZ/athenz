@@ -15,16 +15,19 @@
  */
 package com.yahoo.athenz.crypki;
 
+import com.yahoo.athenz.common.server.ServerResourceException;
 import com.yahoo.athenz.common.server.cert.Priority;
 import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertSame;
+import static org.testng.Assert.assertTrue;
+import static org.testng.Assert.expectThrows;
 
 public class CrypkiCertSignerTest {
 
     @Test
-    public void testDelegatesToSigner() {
+    public void testDelegatesToSigner() throws Exception {
         CrypkiSigner signer = new CrypkiSigner() {
             @Override
             public String sign(X509SignRequest request) {
@@ -67,5 +70,30 @@ public class CrypkiCertSignerTest {
         assertEquals(signer.getMaxCertExpiryTimeMins(), 43200);
         signer.close();
         new CrypkiCertSigner(signer).close();
+    }
+
+    @Test
+    public void testCrypkiExceptionBecomesServerResourceException() {
+        CrypkiSigner signer = new CrypkiSigner() {
+            @Override
+            public String sign(X509SignRequest request) {
+                throw new CrypkiException(400, "unknown signer key id");
+            }
+
+            @Override
+            public String getCACertificate(String keyId) {
+                throw new CrypkiException("kms down");
+            }
+        };
+        CrypkiCertSigner certSigner = new CrypkiCertSigner(signer);
+        ServerResourceException sign = expectThrows(ServerResourceException.class,
+                () -> certSigner.generateX509Certificate("p", null, "csr", "client", 5, Priority.High, "kid"));
+        assertEquals(sign.getCode(), 400);
+        assertEquals(sign.getMessage(), "unknown signer key id");
+        assertTrue(sign.getCause() instanceof CrypkiException);
+        ServerResourceException ca = expectThrows(ServerResourceException.class,
+                () -> certSigner.getCACertificate("p", "kid"));
+        assertEquals(ca.getCode(), 500);
+        assertTrue(ca.getCause() instanceof CrypkiException);
     }
 }
