@@ -196,7 +196,10 @@ Backend factory classes:
 KMS settings:
 
 * `athenz.crypki.kms.ca_cert_map_path` — required JSON map: `"<signer key id>": { "keyId": "<AWS alias/UUID/ARN or full GCP CryptoKeyVersion resource name>", "caCertPath": "<CA PEM>" }`. Each signer key id used by ZTS needs an entry, and ids without one are rejected
-* `athenz.crypki.kms.key_id` — required default signer key id (used for empty or `x509-key` requests). It must be a key in the map, otherwise startup fails
+* `athenz.crypki.kms.key_id` — required default signer key id (used for empty or `x509-key` requests). It must be a key in the map, otherwise startup fails. If the map has its own `x509-key` entry, `x509-key` requests use that entry's key and CA instead, and `key_id` then applies only to empty ids
+* `athenz.crypki.kms.ca_cert_path` and `athenz.crypki.kms.signing_algorithm` are no longer used
+
+Migrating from `key_id` + `ca_cert_path`: this is a breaking configuration change. Put the old values in a one-entry map and point `key_id` at its id, for example `athenz.crypki.kms.key_id=default-ca` with `{ "default-ca": { "keyId": "<old key_id>", "caCertPath": "<old ca_cert_path>" } }`, and set `athenz.crypki.kms.ca_cert_map_path` to that file
 * The signing algorithm is derived from the KMS key itself (RSA keys use `SHA256withRSA`; EC keys use the hash matching the curve), so it is not configurable. This requires `kms:GetPublicKey` (AWS) or `cloudkms.cryptoKeyVersions.viewPublicKey` (GCP) in addition to the signing permission
 
 CloudHSM settings:
