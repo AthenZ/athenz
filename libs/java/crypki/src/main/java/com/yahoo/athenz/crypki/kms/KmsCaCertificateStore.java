@@ -102,29 +102,42 @@ public class KmsCaCertificateStore {
     }
 
     /**
-     * Cloud KMS key id for this Athenz signer id. A map entry (object form)
-     * may set {@code keyId}; a mapped id without one keeps its own name, so
-     * the key always matches the mapped CA. Only an unmapped, empty id or the
-     * generic {@code x509-key} falls back to the configured default key
-     * ({@code athenz.crypki.kms.key_id}); any other id is returned unchanged.
+     * The id used for every lookup. An empty id or the generic {@code x509-key}
+     * with no map entry of its own becomes the configured default
+     * ({@code athenz.crypki.kms.key_id}); that default is then looked up in
+     * the map like any other id, so the signing key and the CA always come
+     * from the same entry. Any other id is used as is.
      */
-    public String resolveCloudKeyId(String keyId) {
-        if (!StringUtil.isEmpty(keyId)) {
-            Mapping mapped = mappings.get(keyId);
-            if (mapped != null) {
-                return StringUtil.isEmpty(mapped.cloudKeyId) ? keyId : mapped.cloudKeyId;
-            }
-        }
-        if ((StringUtil.isEmpty(keyId) || CrypkiConsts.DEFAULT_KEY_ID.equals(keyId))
-                && !StringUtil.isEmpty(defaultCloudKeyId)) {
+    String effectiveId(String keyId) {
+        final boolean generic = StringUtil.isEmpty(keyId) || CrypkiConsts.DEFAULT_KEY_ID.equals(keyId);
+        if (generic && !StringUtil.isEmpty(defaultCloudKeyId)
+                && (StringUtil.isEmpty(keyId) || !mappings.containsKey(keyId))) {
             return defaultCloudKeyId;
         }
         return keyId;
     }
 
+    /**
+     * Cloud KMS key id for this Athenz signer id. A map entry (object form)
+     * may set {@code keyId}; a mapped id without one keeps its own name, so
+     * the key always matches the mapped CA. See {@link #effectiveId(String)}
+     * for how an empty id or {@code x509-key} is resolved first.
+     */
+    public String resolveCloudKeyId(String keyId) {
+        final String id = effectiveId(keyId);
+        if (!StringUtil.isEmpty(id)) {
+            Mapping mapped = mappings.get(id);
+            if (mapped != null && !StringUtil.isEmpty(mapped.cloudKeyId)) {
+                return mapped.cloudKeyId;
+            }
+        }
+        return id;
+    }
+
     String resolvePath(String keyId) {
-        if (!StringUtil.isEmpty(keyId)) {
-            Mapping mapped = mappings.get(keyId);
+        final String id = effectiveId(keyId);
+        if (!StringUtil.isEmpty(id)) {
+            Mapping mapped = mappings.get(id);
             if (mapped != null && !StringUtil.isEmpty(mapped.caCertPath)) {
                 return mapped.caCertPath;
             }

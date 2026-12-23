@@ -275,6 +275,21 @@ public class KmsCaCertificateStoreTest {
     }
 
     @Test
+    public void testUnmappedDefaultKeyIdResolvesThroughMappedDefault() throws Exception {
+        X509Certificate athenzCa = selfSigned("CN=athenz-ca");
+        X509Certificate fallback = selfSigned("CN=default-ca");
+        String mapPath = writeMap("{ \"athenz-ca\": { \"keyId\": \"arn:real/key\","
+                + " \"caCertPath\": \"" + jsonPath(writePem(athenzCa)) + "\" } }\n");
+        KmsCaCertificateStore store = new KmsCaCertificateStore(writePem(fallback), mapPath, "prop", "athenz-ca");
+        for (String id : new String[]{"x509-key", "", null, "athenz-ca"}) {
+            assertEquals(store.resolveCloudKeyId(id), "arn:real/key");
+            assertEquals(store.get(id).getSubjectX500Principal(), athenzCa.getSubjectX500Principal());
+        }
+        assertEquals(store.resolveCloudKeyId("other"), "other");
+        assertEquals(store.get("other").getSubjectX500Principal(), fallback.getSubjectX500Principal());
+    }
+
+    @Test
     public void testPathOnlyMappingKeepsRequestedKeyId() throws Exception {
         String mapPath = writeMap("{ \"x509-key\": \"" + jsonPath(writePem(selfSigned("CN=path-only"))) + "\" }\n");
         KmsCaCertificateStore store = new KmsCaCertificateStore(null, mapPath, "prop", "projects/p/key/1");
