@@ -34,7 +34,7 @@ requests, String on domain/service metadata; typically `tenant-a-ca`, not
 **KMS (AWS and GCP):** every signer id that ZTS can use must have an entry in
 `athenz.crypki.kms.ca_cert_map_path` with both `keyId` (an AWS alias, UUID or
 ARN, or a full GCP CryptoKeyVersion resource name) and `caCertPath`. An id
-with no entry is rejected (400); path-only entries and implicit
+with no entry is rejected inside the signer (`CrypkiException` code 400; ZTS currently logs it and reports a generic server error to the client); path-only entries and implicit
 `alias/<id>` names are no longer accepted. Empty and `x509-key` requests use
 `athenz.crypki.kms.key_id`, which must itself be a map key. On first use of
 each key the signer checks that the CA PEM contains the KMS key's public key

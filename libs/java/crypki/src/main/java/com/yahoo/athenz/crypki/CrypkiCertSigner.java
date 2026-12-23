@@ -44,7 +44,7 @@ public class CrypkiCertSigner implements CertSigner {
         try {
             return signer.sign(requestFactory.create(provider, csr, keyUsage, expiryTime, priority, signerKeyId));
         } catch (CrypkiException ex) {
-            throw new ServerResourceException(ex.getCode(), ex.getMessage());
+            throw toServerResourceException(ex);
         }
     }
 
@@ -53,8 +53,18 @@ public class CrypkiCertSigner implements CertSigner {
         try {
             return signer.getCACertificate(requestFactory.resolveKeyId(provider, signerKeyId));
         } catch (CrypkiException ex) {
-            throw new ServerResourceException(ex.getCode(), ex.getMessage());
+            throw toServerResourceException(ex);
         }
+    }
+
+    /**
+     * Keeps the code and message and attaches the original exception as the
+     * cause, so the cloud SDK stack trace reaches the ZTS log.
+     */
+    static ServerResourceException toServerResourceException(CrypkiException ex) {
+        ServerResourceException converted = new ServerResourceException(ex.getCode(), ex.getMessage());
+        converted.initCause(ex);
+        return converted;
     }
 
     @Override

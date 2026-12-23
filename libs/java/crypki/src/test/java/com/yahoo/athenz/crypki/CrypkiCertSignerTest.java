@@ -21,6 +21,7 @@ import org.testng.annotations.Test;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertSame;
+import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
 
 public class CrypkiCertSignerTest {
@@ -89,8 +90,10 @@ public class CrypkiCertSignerTest {
                 () -> certSigner.generateX509Certificate("p", null, "csr", "client", 5, Priority.High, "kid"));
         assertEquals(sign.getCode(), 400);
         assertEquals(sign.getMessage(), "unknown signer key id");
+        assertTrue(sign.getCause() instanceof CrypkiException);
         ServerResourceException ca = expectThrows(ServerResourceException.class,
                 () -> certSigner.getCACertificate("p", "kid"));
         assertEquals(ca.getCode(), 500);
+        assertTrue(ca.getCause() instanceof CrypkiException);
     }
 }
