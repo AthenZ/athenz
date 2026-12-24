@@ -65,6 +65,7 @@ import com.yahoo.athenz.common.server.util.ServletRequestUtil;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigBoolean;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigInteger;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigLong;
+import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigString;
 import com.yahoo.athenz.common.server.util.config.providers.ConfigProviderFile;
 import com.yahoo.athenz.common.server.workload.WorkloadRecord;
 import com.yahoo.athenz.common.utils.SignUtils;
@@ -82,6 +83,8 @@ import com.yahoo.athenz.zts.bundle.SignatureHasher;
 import com.yahoo.athenz.zts.cache.DataCache;
 import com.yahoo.athenz.zts.cert.*;
 import com.yahoo.athenz.zts.notification.ZTSNotificationTaskFactory;
+import com.yahoo.athenz.zts.signing.ServerSigningKeys;
+import com.yahoo.athenz.zts.signing.SigningKeyRotator;
 import com.yahoo.athenz.zts.store.CloudStore;
 import com.yahoo.athenz.zts.store.DataStore;
 import com.yahoo.athenz.zts.token.*;
@@ -105,7 +108,6 @@ import jakarta.ws.rs.core.Response;
 import java.io.File;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
-import java.security.PublicKey;
 import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.UUID;
@@ -133,9 +135,8 @@ public class ZTSImpl implements ZTSHandler {
     private TokenIssuanceErrors tokenIssuanceErrors = null;
     protected Metric metric = null;
     protected Schema schema = null;
-    protected ServerPrivateKey privateOrigKey = null;
-    protected ServerPrivateKey privateECKey = null;
-    protected ServerPrivateKey privateRSAKey = null;
+    protected volatile ServerSigningKeys signingKeys = new ServerSigningKeys(null, null, null);
+    protected SigningKeyRotator signingKeyRotator = null;
     protected String keyAlgoForJsonWebObjects;
     protected String keyAlgoForProprietaryObjects;
     protected String keyAlgoForPlugins;
@@ -252,6 +253,7 @@ public class ZTSImpl implements ZTSHandler {
 
     private static final String OAUTH_GRANT_CREDENTIALS = "client_credentials";
     private static final String OAUTH_BEARER_TOKEN = TokenIssuancePolicy.OAUTH_BEARER_TOKEN;
+    private static final long DEFAULT_SIGNING_KEY_CHECK_INTERVAL_SECS = 60;
     private static final String OAUTH_NA_TOKEN = "N_A";
     private static final String OAUTH_JAG_TOKEN = "urn:ietf:params:oauth:token-type:id-jag";
 
@@ -400,6 +402,11 @@ public class ZTSImpl implements ZTSHandler {
             dataStore.setZtsSigningPublicKeys(getSigningPublicKeys());
         }
 
+        // switch to the configured signing keys, if any, before the keys
+        // are handed out to the components created below
+
+        loadSigningKeyRotator();
+
         // set our authorizer
 
         authorizer = new ZTSAuthorizer(dataStore);
@@ -482,6 +489,10 @@ public class ZTSImpl implements ZTSHandler {
         // be the last step since the processor is given the fully initialized server objects
 
         loadExternalPdpProcessor();
+
+        // start checking for signing key changes once all key consumers are created
+
+        startSigningKeyRotator();
     }
 
     void loadExternalPdpProcessor() {
@@ -496,7 +507,7 @@ public class ZTSImpl implements ZTSHandler {
                 .userDomain(userDomain)
                 .spiffeUriManager(spiffeUriManager)
                 .tokenIssuanceConfig(tokenIssuanceConfig)
-                .signingKeys(keyAlgoForJsonWebObjects, privateRSAKey, privateECKey, privateOrigKey)
+                .signingKeys(keyAlgoForJsonWebObjects, this::getSigningKeys)
                 .legacyFlow(this::processAccessTokenRequestType)
                 .build());
     }
@@ -625,25 +636,14 @@ public class ZTSImpl implements ZTSHandler {
     }
 
     List<String> getSupportedSigningAlgValues() {
+        return signingKeys.algorithms();
+    }
 
-        List<String> algValues = new ArrayList<>();
-        if (privateECKey != null) {
-            algValues.add(privateECKey.getAlgorithm());
-        }
-
-        // if we have an rsa key, then we'll verify the value as well
-
-        if (privateRSAKey != null && !algValues.contains(privateRSAKey.getAlgorithm())) {
-            algValues.add(privateRSAKey.getAlgorithm());
-        }
-
-        // and finally original private key in case we don't have rsa/ec keys specified
-
-        if (privateOrigKey != null && !algValues.contains(privateOrigKey.getAlgorithm())) {
-            algValues.add(privateOrigKey.getAlgorithm());
-        }
-
-        return algValues;
+    void updateSupportedSigningAlgValues() {
+        final List<String> algValues = getSupportedSigningAlgValues();
+        openIDConfig.setId_token_signing_alg_values_supported(algValues);
+        oidcPortConfig.setId_token_signing_alg_values_supported(algValues);
+        oauthConfig.setToken_endpoint_auth_signing_alg_values_supported(algValues);
     }
 
     private void setNotificationManager() {
@@ -1159,20 +1159,22 @@ public class ZTSImpl implements ZTSHandler {
 
         privateKeyStore = pkeyFactory.create();
 
-        privateECKey = privateKeyStore.getPrivateKey(ZTSConsts.ZTS_SERVICE, serverHostName,
-                serverRegion, ZTSConsts.EC);
+        final ServerPrivateKey privateECKey = privateKeyStore.getPrivateKey(ZTSConsts.ZTS_SERVICE,
+                serverHostName, serverRegion, ZTSConsts.EC);
 
-        privateRSAKey = privateKeyStore.getPrivateKey(ZTSConsts.ZTS_SERVICE, serverHostName,
-                serverRegion, ZTSConsts.RSA);
+        final ServerPrivateKey privateRSAKey = privateKeyStore.getPrivateKey(ZTSConsts.ZTS_SERVICE,
+                serverHostName, serverRegion, ZTSConsts.RSA);
 
         // if we don't have ec and rsa specific keys specified then we're going to fall
         // back and use the old private key api and use that for our private key
         // if both ec and rsa keys are provided, we use the ec key as preferred
         // when signing policy files
 
+        ServerPrivateKey privateOrigKey = null;
         if (privateECKey == null && privateRSAKey == null) {
             privateOrigKey = privateKeyStore.getPrivateKey(ZTSConsts.ZTS_SERVICE, serverHostName, serverRegion, null);
         }
+        signingKeys = new ServerSigningKeys(privateRSAKey, privateECKey, privateOrigKey);
 
         // load our service encryption key if configured
 
@@ -1432,27 +1434,73 @@ public class ZTSImpl implements ZTSHandler {
     }
 
     List<com.yahoo.athenz.zms.PublicKeyEntry> getSigningPublicKeys() {
-        final List<com.yahoo.athenz.zms.PublicKeyEntry> publicKeys = new ArrayList<>();
-        for (ServerPrivateKey privateKey : new ServerPrivateKey[] { privateECKey, privateRSAKey, privateOrigKey }) {
-            final com.yahoo.athenz.zms.PublicKeyEntry publicKey = getSigningPublicKey(privateKey);
-            if (publicKey != null) {
-                publicKeys.add(publicKey);
-            }
-        }
-        return publicKeys;
+        return signingKeys.publicKeys();
     }
 
-    static com.yahoo.athenz.zms.PublicKeyEntry getSigningPublicKey(ServerPrivateKey privateKey) {
-        if (privateKey == null || privateKey.getId() == null) {
-            return null;
+    ServerSigningKeys getSigningKeys() {
+        return signingKeys;
+    }
+
+    void loadSigningKeyRotator() {
+
+        // the activation check requires the zts public keys from sys.auth
+
+        if (!dataStore.isZtsJwkFromSysAuth()) {
+            if (CONFIG_MANAGER.getConfigValue(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID) != null
+                    || CONFIG_MANAGER.getConfigValue(ZTSConsts.ZTS_PROP_SIGNING_RSA_KEY_ID) != null) {
+                LOGGER.warn("ZTS signing key ids are ignored unless {}={}", ZTSConsts.ZTS_PROP_JWK_SOURCE,
+                        ZTSConsts.ZTS_JWK_SOURCE_SYS_AUTH);
+            }
+            return;
         }
-        try {
-            final PublicKey publicKey = Crypto.extractPublicKey(privateKey.getKey());
-            return new com.yahoo.athenz.zms.PublicKeyEntry().setId(privateKey.getId())
-                    .setKey(Crypto.ybase64EncodeString(Crypto.convertToPEMFormat(publicKey)));
-        } catch (Exception ex) {
-            LOGGER.error("Unable to extract public key for signing key id: {}", privateKey.getId(), ex);
-            return null;
+
+        final DynamicConfigString ecKeyId = new DynamicConfigString(CONFIG_MANAGER,
+                ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID, null);
+        final DynamicConfigString rsaKeyId = new DynamicConfigString(CONFIG_MANAGER,
+                ZTSConsts.ZTS_PROP_SIGNING_RSA_KEY_ID, null);
+        signingKeyRotator = new SigningKeyRotator(signingKeys,
+                (algorithm, keyId) -> privateKeyStore.getPrivateKey(ZTSConsts.ZTS_SERVICE, serverHostName,
+                        serverRegion, algorithm, keyId),
+                dataStore::isZtsPublicKeyPublished, metric, ecKeyId::get, rsaKeyId::get, this::activateSigningKeys);
+        signingKeyRotator.checkSigningKeys();
+    }
+
+    void startSigningKeyRotator() {
+        if (signingKeyRotator != null) {
+            signingKeyRotator.start(getSigningKeyCheckIntervalSecs(
+                    System.getProperty(ZTSConsts.ZTS_PROP_SIGNING_KEY_CHECK_INTERVAL)));
+        }
+    }
+
+    static long getSigningKeyCheckIntervalSecs(final String value) {
+        if (value != null) {
+            try {
+                final long interval = Long.parseLong(value.trim());
+                if (interval > 0) {
+                    return interval;
+                }
+            } catch (NumberFormatException ignored) {
+                // fall through to the default below
+            }
+            LOGGER.warn("Invalid {} value: {}, using {} seconds", ZTSConsts.ZTS_PROP_SIGNING_KEY_CHECK_INTERVAL,
+                    value, DEFAULT_SIGNING_KEY_CHECK_INTERVAL_SECS);
+        }
+        return DEFAULT_SIGNING_KEY_CHECK_INTERVAL_SECS;
+    }
+
+    void activateSigningKeys(ServerSigningKeys newKeys) {
+
+        // the provider manager may reject the key, so it is updated before
+        // anything else changes. the startup check runs before the provider
+        // manager and the openid config objects are created
+
+        if (instanceProviderManager != null) {
+            instanceProviderManager.setServerPrivateKey(newKeys.getServerPrivateKey(keyAlgoForInstanceProviders));
+        }
+        dataStore.setZtsSigningPublicKeys(newKeys.publicKeys());
+        signingKeys = newKeys;
+        if (openIDConfig != null) {
+            updateSupportedSigningAlgValues();
         }
     }
 
@@ -2882,12 +2930,11 @@ public class ZTSImpl implements ZTSHandler {
     }
 
     ServerPrivateKey getServerPrivateKey(final String keyType) {
-        return TokenIssuancePolicy.getServerPrivateKey(keyType, privateRSAKey, privateECKey, privateOrigKey);
+        return signingKeys.getServerPrivateKey(keyType);
     }
 
     ServerPrivateKey getSignPrivateKey(final String keyType) {
-        return TokenIssuancePolicy.getSignPrivateKey(keyType, keyAlgoForJsonWebObjects, privateRSAKey,
-                privateECKey, privateOrigKey);
+        return signingKeys.getSignPrivateKey(keyType, keyAlgoForJsonWebObjects);
     }
 
     String extractTokenValue(final String request) {

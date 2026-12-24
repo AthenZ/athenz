@@ -268,21 +268,21 @@ public class ZTSImplAccessTokenTest {
         ServerPrivateKey serverPrivateKey;
         switch (keyType) {
             case ZTSConsts.RSA:
-                serverPrivateKey = ztsImpl.privateRSAKey;
+                serverPrivateKey = ztsImpl.signingKeys.rsaKey();
                 if (serverPrivateKey == null) {
-                    serverPrivateKey = ztsImpl.privateECKey;
+                    serverPrivateKey = ztsImpl.signingKeys.ecKey();
                 }
                 break;
             case ZTSConsts.EC:
             default:
-                serverPrivateKey = ztsImpl.privateECKey;
+                serverPrivateKey = ztsImpl.signingKeys.ecKey();
                 if (serverPrivateKey == null) {
-                    serverPrivateKey = ztsImpl.privateRSAKey;
+                    serverPrivateKey = ztsImpl.signingKeys.rsaKey();
                 }
                 break;
         }
         if (serverPrivateKey == null) {
-            serverPrivateKey = ztsImpl.privateOrigKey;
+            serverPrivateKey = ztsImpl.signingKeys.origKey();
         }
         return serverPrivateKey;
     }
@@ -993,7 +993,7 @@ public class ZTSImplAccessTokenTest {
         SignedJWT signedJWT = SignedJWT.parse(accessTokenStr);
         assertEquals(signedJWT.getHeader().getAlgorithm(), JWSAlgorithm.RS256);
 
-        JWSVerifier verifier = JwtsHelper.getJWSVerifier(Crypto.extractPublicKey(ztsImpl.privateRSAKey.getKey()));
+        JWSVerifier verifier = JwtsHelper.getJWSVerifier(Crypto.extractPublicKey(ztsImpl.signingKeys.rsaKey().getKey()));
         assertTrue(signedJWT.verify(verifier));
 
         cloudStore.close();
@@ -1035,7 +1035,7 @@ public class ZTSImplAccessTokenTest {
         SignedJWT signedJWT = SignedJWT.parse(accessTokenStr);
         assertEquals(signedJWT.getHeader().getAlgorithm(), JWSAlgorithm.ES256);
 
-        JWSVerifier verifier = JwtsHelper.getJWSVerifier(Crypto.extractPublicKey(ztsImpl.privateECKey.getKey()));
+        JWSVerifier verifier = JwtsHelper.getJWSVerifier(Crypto.extractPublicKey(ztsImpl.signingKeys.ecKey().getKey()));
         assertTrue(signedJWT.verify(verifier));
 
         cloudStore.close();

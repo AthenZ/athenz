@@ -188,21 +188,21 @@ public class ZTSImplIDTokenTest {
         ServerPrivateKey serverPrivateKey;
         switch (keyType) {
             case ZTSConsts.RSA:
-                serverPrivateKey = ztsImpl.privateRSAKey;
+                serverPrivateKey = ztsImpl.signingKeys.rsaKey();
                 if (serverPrivateKey == null) {
-                    serverPrivateKey = ztsImpl.privateECKey;
+                    serverPrivateKey = ztsImpl.signingKeys.ecKey();
                 }
                 break;
             case ZTSConsts.EC:
             default:
-                serverPrivateKey = ztsImpl.privateECKey;
+                serverPrivateKey = ztsImpl.signingKeys.ecKey();
                 if (serverPrivateKey == null) {
-                    serverPrivateKey = ztsImpl.privateRSAKey;
+                    serverPrivateKey = ztsImpl.signingKeys.rsaKey();
                 }
                 break;
         }
         if (serverPrivateKey == null) {
-            serverPrivateKey = ztsImpl.privateOrigKey;
+            serverPrivateKey = ztsImpl.signingKeys.origKey();
         }
         return serverPrivateKey;
     }

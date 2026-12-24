@@ -6445,6 +6445,37 @@ public class DataStoreTest {
     }
 
     @Test
+    public void testIsZtsPublicKeyPublished() {
+        DataStore store = createSysAuthJwkStore();
+
+        // no sys.auth domain loaded yet
+
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("k1", ZTS_Y64_CERT1)));
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("k2", ZTS_Y64_CERT2)));
+        assertTrue(store.isZtsPublicKeyPublished(keyEntry("k1", ZTS_Y64_CERT1)));
+        assertTrue(store.isZtsPublicKeyPublished(keyEntry("k2", ZTS_Y64_CERT2)));
+
+        // same id with a different key, same key with a different id, unknown id
+
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("k1", ZTS_Y64_CERT2)));
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("k3", ZTS_Y64_CERT1)));
+
+        // signing keys merged into the jwk lists don't count as published
+
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1", "k2", "s0"));
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("s0", ZTS_Y64_CERT0)));
+
+        // zts service without public keys
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                (com.yahoo.athenz.zms.PublicKeyEntry[]) null));
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("k1", ZTS_Y64_CERT1)));
+    }
+
+    @Test
     public void testJwkKeyIdsNull() {
         assertTrue(DataStore.jwkKeyIds(null).isEmpty());
     }

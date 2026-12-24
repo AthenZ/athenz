@@ -31,5 +31,6 @@ public class PrivateKeyStoreTest {
         assertNull(keyStore.getSecret("jdbc", "keygroup1", null));
         assertNull(keyStore.getPrivateKey("service", "host1", null, null));
         assertNull(keyStore.getPrivateKey("service", "host1", "us-west-2", "rsa"));
+        assertNull(keyStore.getPrivateKey("service", "host1", "us-west-2", "rsa", "key-1"));
     }
 }
