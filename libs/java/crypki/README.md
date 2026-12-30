@@ -188,6 +188,7 @@ Settings:
 - `athenz.crypki.ssh.user_cert_expiry_mins` (default 720, 12 hours)
 - `athenz.crypki.ssh.host_cert_expiry_mins` (default 10080, 7 days)
 - `athenz.crypki.ssh.host_key_id_suffix` (default empty). Appended to the key id of host certificates.
+- `athenz.crypki.ssh.user_key_id_hw_key` (default false). Value of `isHWKey` in the key id of user certificates. ZTS does not verify where the private key is, so only set it to true if the hosts require it and all user keys are hardware backed or treated as such.
 - `athenz.crypki.ssh.authz_resource_prefix` (default `aws.`)
 - `athenz.crypki.ssh.user_authz_domain` (no default). Domain with the policies that control who can request which user. User certificates are denied without it.
 - `athenz.crypki.ssh.request_authorizer_class` (default `DefaultSSHRequestAuthorizer`)

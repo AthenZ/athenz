@@ -40,6 +40,11 @@ final class SSHKeyIds {
 
     private final SecureRandom random = new SecureRandom();
 
+    // the server can't tell where the private key is, so only the operator can
+    // state that all user keys are hardware backed
+
+    private final boolean userHwKey = Boolean.parseBoolean(System.getProperty(SSHConsts.PROP_USER_KEY_ID_HW_KEY));
+
     /**
      * Version 1 of the YSSHCA key id. The PAM modules on the target hosts
      * parse this document and require every one of these fields.
@@ -57,7 +62,7 @@ final class SSHKeyIds {
                 .put("reqIP", SSHSourceAddress.isIpAddress(origin) ? origin : "")
                 .put("reqHost", origin)
                 .put("isFirefighter", false)
-                .put("isHWKey", true)
+                .put("isHWKey", userHwKey)
                 .put("isHeadless", false)
                 .put("isNonce", false)
                 .put("usage", 0)

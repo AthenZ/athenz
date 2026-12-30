@@ -202,6 +202,15 @@ public class SSHCsrConverterTest {
     }
 
     @Test
+    public void testNullPrincipal() throws Exception {
+        String csr = "{\"principals\":[\"host1\",null],\"certtype\":\"host\"}";
+        assertNull(recordPrincipals(true, csr, null));
+        assertNull(SSHCsrConverter.convert(csr.replace("}", ",\"xprincipals\":[\"host1\"]}"), "host"));
+        assertNull(SSHCsrConverter.convert("{\"xprincipals\":[null],\"certtype\":\"host\"}", "host"));
+        assertNull(SSHCsrConverter.convert("{\"principals\":[null],\"certtype\":\"user\"}", "user"));
+    }
+
+    @Test
     public void testIPAddressMustBeAttested() throws Exception {
         for (String ip : List.of("10.1.2.3", "10.1.2.4")) {
             String csr = "{\"principals\":[\"host1\",\"" + ip + "\"],\"certtype\":\"host\"}";

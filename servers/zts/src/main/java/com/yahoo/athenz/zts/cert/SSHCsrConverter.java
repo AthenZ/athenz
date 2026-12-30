@@ -26,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Converts the legacy free-form ssh csr into certificate request data and meta
@@ -72,6 +73,11 @@ final class SSHCsrConverter {
             return null;
         }
 
+        if (hasNull(csr.principals) || hasNull(csr.xPrincipals)) {
+            LOGGER.error("SSH CSR has a null principal: {}", sshCsr);
+            return null;
+        }
+
         SSHCertRequestData data = new SSHCertRequestData().setPublicKey(csr.pubkey);
         SSHCertRequestMeta meta = new SSHCertRequestMeta().setCertType(certType)
                 .setRequestor(csr.requser).setOrigin(csr.reqip).setTransId(csr.transid);
@@ -89,5 +95,9 @@ final class SSHCsrConverter {
             data.setPrincipals(csr.principals).setSources(csr.ips).setCommand(csr.command);
         }
         return new SSHCertRequest().setCertRequestData(data).setCertRequestMeta(meta);
+    }
+
+    private static boolean hasNull(List<String> values) {
+        return values != null && values.stream().anyMatch(Objects::isNull);
     }
 }

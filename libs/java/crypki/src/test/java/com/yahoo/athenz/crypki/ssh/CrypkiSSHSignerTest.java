@@ -126,7 +126,7 @@ public class CrypkiSSHSignerTest {
         for (String name : List.of(SSHConsts.PROP_KEY_MAP_PATH, SSHConsts.PROP_USER_CERT_EXPIRY_MINS,
                 SSHConsts.PROP_HOST_CERT_EXPIRY_MINS, SSHConsts.PROP_HOST_KEY_ID_SUFFIX,
                 SSHConsts.PROP_AUTHZ_RESOURCE_PREFIX, SSHConsts.PROP_USER_AUTHZ_DOMAIN,
-                SSHConsts.PROP_REQUEST_AUTHORIZER_CLASS)) {
+                SSHConsts.PROP_USER_KEY_ID_HW_KEY, SSHConsts.PROP_REQUEST_AUTHORIZER_CLASS)) {
             System.clearProperty(name);
         }
     }
@@ -211,6 +211,14 @@ public class CrypkiSSHSignerTest {
         for (String source : List.of(":".repeat(200000) + "x", "1".repeat(200000), "a.".repeat(100000))) {
             assertFalse(SSHSourceAddress.isIpAddress(source));
         }
+    }
+
+    @Test
+    public void testUserKeyIdHwKey() throws Exception {
+        allow("ssh.admin:aws.ssh_user.joe");
+        System.setProperty(SSHConsts.PROP_USER_KEY_ID_HW_KEY, "true");
+        final String keyId = parse(issue(signer(), principal, request("user", "joe")), 2).keyId;
+        assertTrue(keyId.contains("\"isHWKey\":true"), keyId);
     }
 
     @Test
@@ -349,7 +357,7 @@ public class CrypkiSSHSignerTest {
         assertEquals(keyId.get("transID").asText().length(), 10);
         assertEquals(cert.keyId.replaceFirst("\"transID\":\"[0-9a-f]+\"", "\"transID\":\"\""),
                 "{\"prins\":[\"joe\",\"jane\"],\"transID\":\"\",\"reqUser\":\"sports.api\",\"reqIP\":\"10.1.2.3\","
-                + "\"reqHost\":\"10.1.2.3\",\"isFirefighter\":false,\"isHWKey\":true,\"isHeadless\":false,"
+                + "\"reqHost\":\"10.1.2.3\",\"isFirefighter\":false,\"isHWKey\":false,\"isHeadless\":false,"
                 + "\"isNonce\":false,\"usage\":0,\"touchPolicy\":1,\"ver\":1}");
 
         // two certificates never share the serial number
