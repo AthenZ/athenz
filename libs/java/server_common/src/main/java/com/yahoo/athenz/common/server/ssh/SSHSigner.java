@@ -66,4 +66,14 @@ public interface SSHSigner {
      */
     default void close() {
     }
+
+    /**
+     * Signers that do not support the legacy free-form csr return true here.
+     * The server then converts a csr into certificate request data and meta
+     * fields, and does not set the csr field in the request.
+     * @return true if the csr must be converted, false to get the csr as is
+     */
+    default boolean isCertRequestDataRequired() {
+        return false;
+    }
 }

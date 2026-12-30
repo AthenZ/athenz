@@ -1040,6 +1040,19 @@ public class InstanceCertManager {
 
         if (sshCsrProvided) {
             sshCertRequest = new SSHCertRequest().setCsr(csr);
+
+            // signers that do not support the csr get the converted request
+            // instead, which must pass the same checks as any other request
+
+            if (sshSigner.isCertRequestDataRequired()) {
+                sshCertRequest = SSHCsrConverter.convert(csr, certType);
+                if (sshCertRequest == null || (ZTSConsts.ZTS_SSH_HOST.equals(certType)
+                        && !validPrincipals(hostname, sshCertRecord, sshCertRequest, attestedSshCertPrincipals))) {
+                    LOGGER.error("SSH CSR conversion failed, principal: {}, hostname: {}, csr: {}",
+                            principal, hostname, csr);
+                    return false;
+                }
+            }
         }
 
         SSHCertificates sshCerts;
