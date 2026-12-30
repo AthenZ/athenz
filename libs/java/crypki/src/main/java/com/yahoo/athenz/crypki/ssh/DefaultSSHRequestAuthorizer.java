@@ -36,8 +36,9 @@ import java.util.Set;
  * themselves any user. It is set by {@code athenz.crypki.ssh.user_authz_domain}
  * and all user requests are denied without it.</li>
  * <li>{@code <principal domain>:aws.ssh_host.<service>} for the certificate of
- * a host that runs the service. The host must have a record that includes all
- * of the requested principals.</li>
+ * a host that runs the service. The host must have a record, and all of the
+ * requested principals must be the principals or the private IP address in
+ * it.</li>
  * </ul>
  * The {@code aws.} prefix is set by {@code athenz.crypki.ssh.authz_resource_prefix}.
  */
@@ -75,7 +76,9 @@ public class DefaultSSHRequestAuthorizer implements SSHRequestAuthorizer {
         if (record.getPrincipals() != null) {
             recordPrincipals.addAll(Arrays.asList(record.getPrincipals().split(",")));
         }
-        recordPrincipals.add(record.getInstanceId());
+
+        // the instance id only counts if it is one of the certificate principals
+
         recordPrincipals.add(record.getPrivateIP());
         if (!recordPrincipals.containsAll(request.getCertRequestData().getPrincipals())) {
             throw forbidden(principal, "SSH principal not valid for service " + record.getService());

@@ -444,7 +444,15 @@ public class CrypkiSSHSignerTest {
         assertRejected(403, "SSH principal not valid",
                 () -> signer.generateCertificate(principal, request, record, null, null));
 
+        // the instance id is only valid if it is one of the validated principals
+
+        allow("sports:aws.ssh_host.api");
         record.setPrincipals("host2.example.com,host1.example.com");
+        assertRejected(403, "SSH principal not valid",
+                () -> signer.generateCertificate(principal, request, record, null, null));
+
+        Mockito.reset(authorizer);
+        record.setPrincipals("host2.example.com,host1.example.com,i-1234");
         assertRejected(403, "sports:aws.ssh_host.api",
                 () -> signer.generateCertificate(principal, request, record, null, null));
 

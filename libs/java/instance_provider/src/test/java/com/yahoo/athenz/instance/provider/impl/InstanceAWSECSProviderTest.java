@@ -16,10 +16,12 @@
 package com.yahoo.athenz.instance.provider.impl;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.fail;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.testng.annotations.AfterMethod;
@@ -29,6 +31,7 @@ import org.testng.annotations.Test;
 import com.yahoo.athenz.instance.provider.InstanceConfirmation;
 import com.yahoo.athenz.instance.provider.InstanceProvider;
 import com.yahoo.athenz.instance.provider.ProviderResourceException;
+import com.yahoo.rdl.JSON;
 import com.yahoo.rdl.Struct;
 import com.yahoo.rdl.Timestamp;
 
@@ -115,5 +118,42 @@ public class InstanceAWSECSProviderTest {
         
         data.setTaskid("task1234");
         assertEquals(provider.getInstanceId(data, doc, "id-1234"), "task1234");
+    }
+
+    @Test
+    public void testAttestedSshPrincipals() {
+
+        AWSAttestationData data = new AWSAttestationData();
+        data.setDocument("{\"instanceId\": \"i-1234\"}");
+        final String attestationData = JSON.string(data);
+
+        // task ids in both formats and the instance id from the document
+
+        for (String instanceId : List.of("776b2c2e6bfb4328bd04204536cfb7f2",
+                "776b2c2e-6bfb-4328-bd04-204536cfb7f2", "i-1234")) {
+            assertEquals(attestedSshPrincipals(attestationData, true, instanceId), instanceId);
+        }
+
+        for (String instanceId : List.of("host1.athenz.io", "host1", "i-5678", "",
+                "776b2c2e6bfb4328bd04204536cfb7f2.athenz.io")) {
+            assertNull(attestedSshPrincipals(attestationData, true, instanceId));
+        }
+
+        // no document and a document without an instance id
+
+        assertNull(attestedSshPrincipals(JSON.string(new AWSAttestationData()), false, "i-1234"));
+        data.setDocument("{\"accountId\": \"1234\"}");
+        assertNull(attestedSshPrincipals(JSON.string(data), true, "i-1234"));
+    }
+
+    private static String attestedSshPrincipals(final String attestationData, boolean instanceDocumentCreds,
+            final String instanceId) {
+        InstanceConfirmation confirmation = new InstanceConfirmation().setAttestationData(attestationData);
+        new InstanceAWSECSProvider().setConfirmationAttributes(confirmation, instanceDocumentCreds,
+                "10.1.2.3", instanceId);
+        assertEquals(confirmation.getAttributes().get(InstanceProvider.ZTS_CERT_SSH),
+                Boolean.toString(instanceDocumentCreds));
+        assertEquals(confirmation.getAttributes().get(InstanceProvider.ZTS_INSTANCE_PRIVATE_IP), "10.1.2.3");
+        return confirmation.getAttributes().get(InstanceProvider.ZTS_ATTESTED_SSH_CERT_PRINCIPALS);
     }
 }
