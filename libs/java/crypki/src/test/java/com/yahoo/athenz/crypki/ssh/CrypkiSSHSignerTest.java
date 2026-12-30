@@ -113,6 +113,7 @@ public class CrypkiSSHSignerTest {
         keys.put("user-ca", ecKey("secp384r1"));
         keys.put("tenant-ca", ecKey("secp256r1"));
         subjectKey = ecPublicKey("nistp256", ecKey("secp256r1"));
+        System.setProperty(SSHConsts.PROP_USER_AUTHZ_DOMAIN, "ssh.admin");
         authorizer = Mockito.mock(Authorizer.class);
         principal = Mockito.mock(Principal.class);
         Mockito.when(principal.getDomain()).thenReturn("sports");
@@ -123,7 +124,8 @@ public class CrypkiSSHSignerTest {
     public void clearProperties() {
         for (String name : List.of(SSHConsts.PROP_KEY_MAP_PATH, SSHConsts.PROP_USER_CERT_EXPIRY_MINS,
                 SSHConsts.PROP_HOST_CERT_EXPIRY_MINS, SSHConsts.PROP_HOST_KEY_ID_SUFFIX,
-                SSHConsts.PROP_AUTHZ_RESOURCE_PREFIX, SSHConsts.PROP_REQUEST_AUTHORIZER_CLASS)) {
+                SSHConsts.PROP_AUTHZ_RESOURCE_PREFIX, SSHConsts.PROP_USER_AUTHZ_DOMAIN,
+                SSHConsts.PROP_REQUEST_AUTHORIZER_CLASS)) {
             System.clearProperty(name);
         }
     }
@@ -192,6 +194,27 @@ public class CrypkiSSHSignerTest {
                         .setPublicKey(subjectKey + " comment\n"))
                 .setCertRequestMeta(new SSHCertRequestMeta().setCertType(type).setOrigin("10.1.2.3")
                         .setRequestor("sports.api").setTransId("1234"));
+    }
+
+    @Test
+    public void testUserAuthzDomain() throws Exception {
+
+        // access in the domain of the principal does not count
+
+        allow("sports:aws.ssh_user.root");
+        CrypkiSSHSigner signer = signer();
+        assertRejected(403, "ssh.admin:aws.ssh_user.root", () -> issue(signer, principal, request("user", "root")));
+
+        for (String domain : new String[] {null, " "}) {
+            if (domain == null) {
+                System.clearProperty(SSHConsts.PROP_USER_AUTHZ_DOMAIN);
+            } else {
+                System.setProperty(SSHConsts.PROP_USER_AUTHZ_DOMAIN, domain);
+            }
+            CrypkiSSHSigner noDomain = signer();
+            assertRejected(403, "user_authz_domain is not configured",
+                    () -> issue(noDomain, principal, request("user", "root")));
+        }
     }
 
     private void allow(String resource) {
@@ -279,8 +302,8 @@ public class CrypkiSSHSignerTest {
 
     @Test
     public void testUserCertificate() throws Exception {
-        allow("sports:aws.ssh_user.joe");
-        allow("sports:aws.ssh_user.jane");
+        allow("ssh.admin:aws.ssh_user.joe");
+        allow("ssh.admin:aws.ssh_user.jane");
         CrypkiSSHSigner signer = signer();
         assertTrue(signer.isCertRequestDataRequired());
 
@@ -319,7 +342,7 @@ public class CrypkiSSHSignerTest {
 
     @Test
     public void testUserCertificateWithoutOptions() throws Exception {
-        allow("sports:aws.ssh_user.joe");
+        allow("ssh.admin:aws.ssh_user.joe");
         System.setProperty(SSHConsts.PROP_USER_CERT_EXPIRY_MINS, "60");
         SSHCertRequest request = request("user", "joe");
         request.getCertRequestData().setSources(Collections.emptyList()).setCommand("").setTouchPublicKey("");
@@ -333,14 +356,14 @@ public class CrypkiSSHSignerTest {
     @Test
     public void testUserAuthorization() throws Exception {
         CrypkiSSHSigner signer = signer();
-        allow("sports:aws.ssh_user.joe");
+        allow("ssh.admin:aws.ssh_user.joe");
         assertRejected(403, "ssh_user.root", () -> issue(signer, principal, request("user", "joe", "root")));
         assertRejected(403, "authenticated principal", () -> issue(signer, null, request("user", "joe")));
 
         System.setProperty(SSHConsts.PROP_AUTHZ_RESOURCE_PREFIX, "");
         CrypkiSSHSigner noPrefix = signer();
-        assertRejected(403, "sports:ssh_user.joe", () -> issue(noPrefix, principal, request("user", "joe")));
-        allow("sports:ssh_user.joe");
+        assertRejected(403, "ssh.admin:ssh_user.joe", () -> issue(noPrefix, principal, request("user", "joe")));
+        allow("ssh.admin:ssh_user.joe");
         parse(issue(noPrefix, principal, request("user", "joe")), 2);
 
         noPrefix.setAuthorizer(null);

@@ -1055,6 +1055,14 @@ public class InstanceCertManager {
             }
         }
 
+        // for these signers the record only has the certificate principals.
+        // the key id principals are just informational
+
+        if (sshSigner.isCertRequestDataRequired() && ZTSConsts.ZTS_SSH_HOST.equals(certType)) {
+            final SSHCertRequestData requestData = sshCertRequest.getCertRequestData();
+            updateSSHHostPrincipals(requestData == null ? null : requestData.getPrincipals(), null, sshCertRecord);
+        }
+
         SSHCertificates sshCerts;
         try {
             sshCerts = sshSigner.generateCertificate(principal, sshCertRequest, sshCertRecord, certType, signerKeyId);

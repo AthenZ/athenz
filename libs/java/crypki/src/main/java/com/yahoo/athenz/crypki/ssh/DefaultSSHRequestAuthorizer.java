@@ -28,12 +28,16 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Requires the {@code ssh_request} action, in the domain of the principal, on
+ * Requires the {@code ssh_request} action on
  * <ul>
- * <li>{@code <domain>:aws.ssh_user.<ssh principal>} for each user requested</li>
- * <li>{@code <domain>:aws.ssh_host.<service>} for the certificate of a host
- * that runs the service. The host must have a record that includes all of the
- * requested principals.</li>
+ * <li>{@code <user authz domain>:aws.ssh_user.<ssh principal>} for each user
+ * requested. User names are global to all hosts that trust the CA, so the
+ * domain is not the one of the principal, whose administrators could grant
+ * themselves any user. It is set by {@code athenz.crypki.ssh.user_authz_domain}
+ * and all user requests are denied without it.</li>
+ * <li>{@code <principal domain>:aws.ssh_host.<service>} for the certificate of
+ * a host that runs the service. The host must have a record that includes all
+ * of the requested principals.</li>
  * </ul>
  * The {@code aws.} prefix is set by {@code athenz.crypki.ssh.authz_resource_prefix}.
  */
@@ -45,12 +49,16 @@ public class DefaultSSHRequestAuthorizer implements SSHRequestAuthorizer {
 
     private final String resourcePrefix = System.getProperty(SSHConsts.PROP_AUTHZ_RESOURCE_PREFIX,
             SSHConsts.DEFAULT_AUTHZ_RESOURCE_PREFIX);
+    private final String userAuthzDomain = System.getProperty(SSHConsts.PROP_USER_AUTHZ_DOMAIN, "").strip();
 
     @Override
     public SSHCertRequest authorizeUser(Authorizer authorizer, Principal principal, SSHCertRequest request)
             throws ServerResourceException {
+        if (userAuthzDomain.isEmpty()) {
+            throw forbidden(principal, SSHConsts.PROP_USER_AUTHZ_DOMAIN + " is not configured");
+        }
         for (String sshPrincipal : request.getCertRequestData().getPrincipals()) {
-            checkAccess(authorizer, principal, principal.getDomain() + ":" + resourcePrefix + "ssh_user." + sshPrincipal);
+            checkAccess(authorizer, principal, userAuthzDomain + ":" + resourcePrefix + "ssh_user." + sshPrincipal);
         }
         return request;
     }

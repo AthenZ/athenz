@@ -189,6 +189,7 @@ Settings:
 - `athenz.crypki.ssh.host_cert_expiry_mins` (default 10080, 7 days)
 - `athenz.crypki.ssh.host_key_id_suffix` (default empty). Appended to the key id of host certificates.
 - `athenz.crypki.ssh.authz_resource_prefix` (default `aws.`)
+- `athenz.crypki.ssh.user_authz_domain` (no default). Domain with the policies that control who can request which user. User certificates are denied without it.
 - `athenz.crypki.ssh.request_authorizer_class` (default `DefaultSSHRequestAuthorizer`)
 - `athenz.crypki.hsm.pin_path` (CloudHSM only)
 
@@ -196,9 +197,13 @@ CA keys can be RSA (PKCS#1 v1.5) or EC P-256, P-384 and P-521. The KMS
 permissions are the same as for X.509: sign and get public key.
 
 Authorization: the default authorizer requires the `ssh_request` action on
-`<principal domain>:aws.ssh_user.<user>` for each user in the request, or on
+`<user authz domain>:aws.ssh_user.<user>` for each user in the request, or on
 `<principal domain>:aws.ssh_host.<service>` for a host that has an SSH
-certificate record. Host certificates requested during an instance register or
+certificate record. A user name such as `root` is valid on every host that
+trusts the CA, so only CA operators should administer the user authz domain.
+The record only has the certificate principals and not the `keyIdPrincipals`
+of the request. Start with an empty SSH record store when switching to this
+signer from another one; hosts are added back on their next refresh. Host certificates requested during an instance register or
 refresh are validated by ZTS instead. For other rules implement
 `SSHRequestAuthorizer`, which can also change the principals and sources.
 

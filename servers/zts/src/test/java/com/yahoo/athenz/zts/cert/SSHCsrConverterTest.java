@@ -22,14 +22,22 @@ import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigBoolean;
 import com.yahoo.athenz.zts.CertType;
 import com.yahoo.athenz.zts.InstanceIdentity;
 import com.yahoo.athenz.zts.SSHCertRequest;
+import com.yahoo.athenz.zts.SSHCertRequestData;
+import com.yahoo.athenz.zts.SSHCertRequestMeta;
 import com.yahoo.athenz.zts.SSHCertificate;
 import com.yahoo.athenz.zts.SSHCertificates;
+import com.yahoo.athenz.zts.ZTSConsts;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
@@ -41,6 +49,30 @@ public class SSHCsrConverterTest {
     private static final String SIA_HOST_CSR = "{\"principals\":[\"api.sports.athenz.cloud\"],\"pubkey\":\"key\","
             + "\"reqip\":\"10.1.2.3\",\"requser\":\"sports.api\",\"certtype\":\"host\",\"transid\":\"1234\","
             + "\"ips\":[\"10.1.2.3\"],\"command\":\"ls\",\"other\":1}";
+
+    // settings of the manager, restored since other test classes may depend on them
+
+    private static final Map<String, String> SETTINGS = Map.of(
+            ZTSConsts.ZTS_PROP_CERT_FILE_STORE_PATH, "/tmp/zts_server_cert_store",
+            ZTSConsts.ZTS_PROP_CERT_SIGNER_FACTORY_CLASS, "");
+
+    private final Map<String, String> savedSettings = new HashMap<>();
+
+    @BeforeMethod
+    public void setup() {
+        SETTINGS.forEach((name, value) -> savedSettings.put(name, System.setProperty(name, value)));
+    }
+
+    @AfterMethod
+    public void cleanup() {
+        savedSettings.forEach((name, value) -> {
+            if (value == null) {
+                System.clearProperty(name);
+            } else {
+                System.setProperty(name, value);
+            }
+        });
+    }
 
     @Test
     public void testConvertHost() {
@@ -126,5 +158,44 @@ public class SSHCsrConverterTest {
 
         String userCsr = "{\"principals\":[\"joe\"],\"certtype\":\"user\"}";
         assertTrue(SSHCsrConverter.convert(userCsr, "user").equals(signedRequest(true, true, userCsr, "user")));
+    }
+
+    private static String recordPrincipals(boolean dataRequired, String csr, SSHCertRequest request) throws Exception {
+        SSHSigner signer = Mockito.mock(SSHSigner.class);
+        Mockito.when(signer.isCertRequestDataRequired()).thenReturn(dataRequired);
+        Mockito.when(signer.generateCertificate(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any())).thenReturn(new SSHCertificates()
+                        .setCertificates(Collections.singletonList(new SSHCertificate().setCertificate("cert"))));
+        HostnameResolver resolver = Mockito.mock(HostnameResolver.class);
+        Mockito.when(resolver.isValidHostname("host1")).thenReturn(true);
+
+        InstanceCertManager manager = new InstanceCertManager(null, null, resolver, new DynamicConfigBoolean(true));
+        try {
+            manager.setSSHSigner(signer);
+            SSHCertRecord record = new SSHCertRecord();
+            record.setService("sports.api");
+            assertTrue(manager.generateSSHIdentity(null, new InstanceIdentity().setName("sports.api"),
+                    "host1", csr, request, record, "host", true, Collections.emptySet(), null));
+            return record.getPrincipals();
+        } finally {
+            manager.shutdown();
+        }
+    }
+
+    @Test
+    public void testRecordPrincipals() throws Exception {
+        String csr = "{\"principals\":[\"key-id-name\"],\"xprincipals\":[\"host1\"],\"certtype\":\"host\"}";
+        SSHCertRequest request = new SSHCertRequest()
+                .setCertRequestData(new SSHCertRequestData().setPrincipals(List.of("host1")))
+                .setCertRequestMeta(new SSHCertRequestMeta().setKeyIdPrincipals(List.of("key-id-name")));
+
+        assertEquals(recordPrincipals(true, csr, null), "host1");
+        assertEquals(recordPrincipals(true, null, request), "host1");
+        assertEquals(recordPrincipals(true, null, new SSHCertRequest()), "127.0.0.1");
+
+        // unchanged for all other signers
+
+        assertEquals(Set.of(recordPrincipals(false, csr, null).split(",")), Set.of("host1", "key-id-name"));
+        assertEquals(Set.of(recordPrincipals(false, null, request).split(",")), Set.of("host1", "key-id-name"));
     }
 }

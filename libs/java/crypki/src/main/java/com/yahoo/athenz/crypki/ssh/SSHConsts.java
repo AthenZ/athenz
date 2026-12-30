@@ -27,6 +27,7 @@ public final class SSHConsts {
     public static final String PROP_HOST_CERT_EXPIRY_MINS    = "athenz.crypki.ssh.host_cert_expiry_mins";
     public static final String PROP_HOST_KEY_ID_SUFFIX       = "athenz.crypki.ssh.host_key_id_suffix";
     public static final String PROP_AUTHZ_RESOURCE_PREFIX    = "athenz.crypki.ssh.authz_resource_prefix";
+    public static final String PROP_USER_AUTHZ_DOMAIN        = "athenz.crypki.ssh.user_authz_domain";
     public static final String PROP_REQUEST_AUTHORIZER_CLASS = "athenz.crypki.ssh.request_authorizer_class";
 
     public static final int DEFAULT_USER_CERT_EXPIRY_MINS = 12 * 60;
