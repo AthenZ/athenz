@@ -18,18 +18,11 @@ package com.yahoo.athenz.instance.provider.impl;
 import com.yahoo.athenz.auth.KeyStore;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigLong;
 import com.yahoo.athenz.instance.provider.InstanceConfirmation;
-import com.yahoo.rdl.JSON;
 import com.yahoo.rdl.Struct;
 
 import javax.net.ssl.*;
-import java.util.regex.Pattern;
 
 public class InstanceAWSECSProvider extends InstanceAWSProvider {
-
-    // 32 hex digits, or a uuid for tasks with the old arn format
-
-    private static final Pattern TASK_ID = Pattern.compile(
-            "[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
     @Override
     public void initialize(String provider, String providerEndpoint, SSLContext sslcontext,
@@ -64,18 +57,9 @@ public class InstanceAWSECSProvider extends InstanceAWSProvider {
     protected void setConfirmationAttributes(InstanceConfirmation confirmation, boolean instanceDocumentCreds,
             final String privateIp, final String instanceId) {
 
-        // the instance id is an attested ssh principal only if it is a task id or
-        // the ec2 instance id from the signed document. otherwise ZTS validates it
-        // like any other name in the ssh certificate request
+        // the task id is not part of the signed document so it is not an attested
+        // ssh principal. ZTS validates it like any other requested host name
 
-        final boolean attested = TASK_ID.matcher(instanceId).matches()
-                || (instanceDocumentCreds && isDocumentInstanceId(confirmation, instanceId));
-        super.setConfirmationAttributes(confirmation, instanceDocumentCreds, privateIp, attested ? instanceId : "");
-    }
-
-    private static boolean isDocumentInstanceId(InstanceConfirmation confirmation, final String instanceId) {
-        final AWSAttestationData info = JSON.fromString(confirmation.getAttestationData(), AWSAttestationData.class);
-        final Struct instanceDocument = JSON.fromString(info.getDocument(), Struct.class);
-        return instanceId.equalsIgnoreCase(instanceDocument.getString(ATTR_INSTANCE_ID));
+        super.setConfirmationAttributes(confirmation, instanceDocumentCreds, privateIp, "");
     }
 }
