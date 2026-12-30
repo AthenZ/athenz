@@ -323,7 +323,13 @@ About 65 upstream test references use the `protected` key fields directly.
   and `signingKeys`. The rotator records the new keys as active only after the listener
   returns; if it throws, the failure is logged and counted and the same switch is retried on the
   next check. `InstanceProviderManager.setServerPrivateKey` stores the key only after every
-  cached `sys.auth.zts` provider accepted it, and matches that provider by exact name.
+  cached `sys.auth.zts` provider accepted it (providers already updated get the previous key
+  back if a later one rejects it), and matches that provider by exact name.
+- **Discovery metadata.** The OpenID and OAuth metadata objects are never modified once
+  published: `setupMetaConfigObjects` builds new ones (signing and DPoP algorithms) and swaps
+  the `volatile` references, on rotation and when DPoP is enabled at startup.
+- **Unusable candidates.** A key whose public key can't be extracted is dropped from the
+  rotator's cache, so a key repaired in the store under the same id is reloaded next check.
 - **Check interval.** A missing, non-numeric or non-positive
   `athenz.zts.signing_key_check_interval_secs` falls back to 60 seconds with a WARN.
 - **Intentionally not handled by ZTS:**

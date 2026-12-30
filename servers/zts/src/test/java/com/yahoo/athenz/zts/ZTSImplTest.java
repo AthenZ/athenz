@@ -2522,6 +2522,10 @@ public class ZTSImplTest {
         };
         loadSysAuthZtsKeys(sysAuthStore, ecStartup, ecNew);
 
+        OpenIDConfig previousOpenIDConfig = ztsImpl.openIDConfig;
+        OAuthConfig previousOAuthConfig = ztsImpl.oauthConfig;
+        List<String> previousAlgValues = previousOpenIDConfig.getId_token_signing_alg_values_supported();
+
         System.setProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID, "ec-1");
         try {
             ztsImpl.loadSigningKeyRotator();
@@ -2540,6 +2544,12 @@ public class ZTSImplTest {
         assertEquals(ztsImpl.openIDConfig.getId_token_signing_alg_values_supported(), List.of("ES256"));
         assertEquals(ztsImpl.oidcPortConfig.getId_token_signing_alg_values_supported(), List.of("ES256"));
         assertEquals(ztsImpl.oauthConfig.getToken_endpoint_auth_signing_alg_values_supported(), List.of("ES256"));
+
+        // published metadata objects are replaced, never modified
+
+        assertNotSame(ztsImpl.openIDConfig, previousOpenIDConfig);
+        assertNotSame(ztsImpl.oauthConfig, previousOAuthConfig);
+        assertSame(previousOpenIDConfig.getId_token_signing_alg_values_supported(), previousAlgValues);
     }
 
     @Test

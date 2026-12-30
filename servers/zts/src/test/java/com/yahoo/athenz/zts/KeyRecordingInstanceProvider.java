@@ -27,6 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class KeyRecordingInstanceProvider implements InstanceProvider {
 
     static final String REJECTED_KEY_ID = "rejected";
+    static final String SECOND_REJECTED_KEY_ID = "rejected-by-second";
 
     static volatile Runnable initializeHook = null;
 
@@ -46,6 +47,19 @@ public class KeyRecordingInstanceProvider implements InstanceProvider {
             throw new IllegalArgumentException("Unable to create signer");
         }
         keyIds.add(keyId);
+    }
+
+    /**
+     * Second provider class for sys.auth.zts that only rejects SECOND_REJECTED_KEY_ID.
+     */
+    public static class Second extends KeyRecordingInstanceProvider {
+        @Override
+        public void setPrivateKey(PrivateKey key, String keyId, String sigAlg) {
+            if (SECOND_REJECTED_KEY_ID.equals(keyId)) {
+                throw new IllegalArgumentException("Unable to create signer");
+            }
+            super.setPrivateKey(key, keyId, sigAlg);
+        }
     }
 
     @Override

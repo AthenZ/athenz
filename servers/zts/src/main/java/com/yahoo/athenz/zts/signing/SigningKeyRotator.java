@@ -210,7 +210,16 @@ public final class SigningKeyRotator implements Closeable {
         }
 
         final PublicKeyEntry publicKey = ServerSigningKeys.publicKey(candidate);
-        if (publicKey == null || !publishedKeyCheck.test(publicKey)) {
+        if (publicKey == null) {
+
+            // a key that can't produce a public key is never reused, so a key
+            // repaired in the store under the same id is loaded on the next check
+
+            loadedKeys.remove(algorithm, candidate);
+            activationFailed(algorithm, targetKeyId, "unable to extract the public key");
+            return currentKey;
+        }
+        if (!publishedKeyCheck.test(publicKey)) {
             activationFailed(algorithm, targetKeyId, "public key not published with the same id in sys.auth.zts");
             return currentKey;
         }

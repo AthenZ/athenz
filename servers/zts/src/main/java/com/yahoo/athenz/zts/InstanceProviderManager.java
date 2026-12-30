@@ -17,6 +17,7 @@ package com.yahoo.athenz.zts;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -224,13 +225,24 @@ public class InstanceProviderManager {
     /**
      * Replace the server private key given to the sys.auth.zts class provider,
      * including any provider instance already created. The key is only stored
-     * once every existing provider has accepted it.
+     * once every existing provider has accepted it; if one rejects it, the
+     * providers already updated are given the previous key back.
      * @param privateKey new server private key
      * @throws IllegalArgumentException if a provider rejects the key
      */
     public synchronized void setServerPrivateKey(ServerPrivateKey privateKey) {
-        for (String classKey : ztsProviderKeys) {
-            setProviderPrivateKey(providerMap.get(classKey), privateKey);
+        final List<InstanceProvider> updatedProviders = new ArrayList<>();
+        try {
+            for (String classKey : ztsProviderKeys) {
+                final InstanceProvider provider = providerMap.get(classKey);
+                setProviderPrivateKey(provider, privateKey);
+                updatedProviders.add(provider);
+            }
+        } catch (RuntimeException ex) {
+            for (InstanceProvider provider : updatedProviders) {
+                setProviderPrivateKey(provider, serverPrivateKey);
+            }
+            throw ex;
         }
         serverPrivateKey = privateKey;
     }

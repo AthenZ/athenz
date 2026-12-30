@@ -268,6 +268,36 @@ public class InstanceProviderManagerTest {
     }
 
     @Test
+    public void testSetServerPrivateKeyRollback() {
+
+        PrivateKey ecPrivateKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        InstanceProviderManager manager = new InstanceProviderManager(null, null, null,
+                new ServerPrivateKey(ecPrivateKey, "ec-0"), null, null, null);
+
+        // two cached sys.auth.zts providers, e.g. after the provider endpoint class changed
+
+        KeyRecordingInstanceProvider accepting = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                "com.yahoo.athenz.zts.KeyRecordingInstanceProvider", "sys.auth.zts", null,
+                new HostnameResolver(){}, null);
+        KeyRecordingInstanceProvider rejecting = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                "com.yahoo.athenz.zts.KeyRecordingInstanceProvider$Second", "sys.auth.zts", null,
+                new HostnameResolver(){}, null);
+
+        ServerPrivateKey rejectedKey = new ServerPrivateKey(ecPrivateKey,
+                KeyRecordingInstanceProvider.SECOND_REJECTED_KEY_ID);
+        assertThrows(IllegalArgumentException.class, () -> manager.setServerPrivateKey(rejectedKey));
+
+        // whichever order the providers were updated in, both end up on the previous key
+
+        assertEquals(accepting.keyIds.get(accepting.keyIds.size() - 1), "ec-0");
+        assertEquals(rejecting.keyIds, List.of("ec-0"));
+
+        manager.setServerPrivateKey(new ServerPrivateKey(ecPrivateKey, "ec-1"));
+        assertEquals(accepting.keyIds.get(accepting.keyIds.size() - 1), "ec-1");
+        assertEquals(rejecting.keyIds, List.of("ec-0", "ec-1"));
+    }
+
+    @Test
     public void testSetServerPrivateKeyProviderNameSuffix() {
 
         PrivateKey ecPrivateKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));

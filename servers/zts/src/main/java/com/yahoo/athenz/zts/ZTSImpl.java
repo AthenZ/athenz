@@ -187,9 +187,9 @@ public class ZTSImpl implements ZTSHandler {
     protected File healthCheckFile = null;
     protected boolean enableWorkloadStore = false;
     protected ObjectMapper jsonMapper;
-    protected OpenIDConfig openIDConfig;
-    protected OpenIDConfig oidcPortConfig;
-    protected OAuthConfig oauthConfig;
+    protected volatile OpenIDConfig openIDConfig;
+    protected volatile OpenIDConfig oidcPortConfig;
+    protected volatile OAuthConfig oauthConfig;
     protected String ztsOpenIDIssuer;
     protected String ztsOIDCPortIssuer;
     protected String redirectUriSuffix;
@@ -542,12 +542,9 @@ public class ZTSImpl implements ZTSHandler {
                 issuerResolver::getHostMappedIssuer);
 
         // our metadata objects are created before the issuer resolver
-        // so we need to update them with the supported dpop algorithms
+        // so we need to rebuild them with the supported dpop algorithms
 
-        final List<String> dpopAlgorithms = dpopProofValidator.getSupportedAlgorithms();
-        openIDConfig.setDpop_signing_alg_values_supported(dpopAlgorithms);
-        oidcPortConfig.setDpop_signing_alg_values_supported(dpopAlgorithms);
-        oauthConfig.setDpop_signing_alg_values_supported(dpopAlgorithms);
+        setupMetaConfigObjects();
     }
 
     void loadJsonMapper() {
@@ -616,35 +613,36 @@ public class ZTSImpl implements ZTSHandler {
         return config;
     }
 
-    private void setupMetaConfigObjects() {
+    // the metadata objects are never modified once published: they are rebuilt
+    // and swapped by reference whenever the dpop or signing algorithms change
+
+    void setupMetaConfigObjects() {
+
+        final OAuthConfig config = new OAuthConfig();
+        config.setIssuer(ztsOpenIDIssuer);
+        config.setJwks_uri(jwtCurveRfcSupportOnly ? ztsOpenIDIssuer + "/oauth2/keys" : ztsOpenIDIssuer + "/oauth2/keys?rfc=true");
+        if (introspectSupportEnabled) {
+            config.setIntrospection_endpoint(ztsOpenIDIssuer + "/oauth2/introspect");
+        }
+        config.setAuthorization_endpoint(ztsOpenIDIssuer + "/oauth2/auth");
+        config.setToken_endpoint(ztsOpenIDIssuer + "/oauth2/token");
+        config.setGrant_types_supported(Collections.singletonList(OAUTH_GRANT_CREDENTIALS));
+        config.setResponse_types_supported(
+                Arrays.asList(ZTSConsts.ZTS_OPENID_RESPONSE_AT_ONLY, ZTSConsts.ZTS_OPENID_RESPONSE_BOTH_IT_AT));
+        config.setToken_endpoint_auth_signing_alg_values_supported(getSupportedSigningAlgValues());
+        if (dpopProofValidator != null) {
+            config.setDpop_signing_alg_values_supported(dpopProofValidator.getSupportedAlgorithms());
+        }
 
         openIDConfig = createOpenidIDConfigObject(ztsOpenIDIssuer);
         oidcPortConfig = createOpenidIDConfigObject(ztsOIDCPortIssuer);
-
-        oauthConfig = new OAuthConfig();
-        oauthConfig.setIssuer(ztsOpenIDIssuer);
-        oauthConfig.setJwks_uri(jwtCurveRfcSupportOnly ? ztsOpenIDIssuer + "/oauth2/keys" : ztsOpenIDIssuer + "/oauth2/keys?rfc=true");
-        if (introspectSupportEnabled) {
-            oauthConfig.setIntrospection_endpoint(ztsOpenIDIssuer + "/oauth2/introspect");
-        }
-        oauthConfig.setAuthorization_endpoint(ztsOpenIDIssuer + "/oauth2/auth");
-        oauthConfig.setToken_endpoint(ztsOpenIDIssuer + "/oauth2/token");
-        oauthConfig.setGrant_types_supported(Collections.singletonList(OAUTH_GRANT_CREDENTIALS));
-        oauthConfig.setResponse_types_supported(
-                Arrays.asList(ZTSConsts.ZTS_OPENID_RESPONSE_AT_ONLY, ZTSConsts.ZTS_OPENID_RESPONSE_BOTH_IT_AT));
-        oauthConfig.setToken_endpoint_auth_signing_alg_values_supported(getSupportedSigningAlgValues());
+        oauthConfig = config;
     }
 
     List<String> getSupportedSigningAlgValues() {
         return signingKeys.algorithms();
     }
 
-    void updateSupportedSigningAlgValues() {
-        final List<String> algValues = getSupportedSigningAlgValues();
-        openIDConfig.setId_token_signing_alg_values_supported(algValues);
-        oidcPortConfig.setId_token_signing_alg_values_supported(algValues);
-        oauthConfig.setToken_endpoint_auth_signing_alg_values_supported(algValues);
-    }
 
     private void setNotificationManager() {
         ZTSNotificationTaskFactory ztsNotificationTaskFactory = new ZTSNotificationTaskFactory(
@@ -1500,7 +1498,7 @@ public class ZTSImpl implements ZTSHandler {
         dataStore.setZtsSigningPublicKeys(newKeys.publicKeys());
         signingKeys = newKeys;
         if (openIDConfig != null) {
-            updateSupportedSigningAlgValues();
+            setupMetaConfigObjects();
         }
     }
 

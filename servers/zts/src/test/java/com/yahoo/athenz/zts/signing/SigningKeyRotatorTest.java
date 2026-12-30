@@ -271,6 +271,15 @@ public class SigningKeyRotatorTest {
         SigningKeyRotator rotator = rotator();
         assertFalse(rotator.checkSigningKeys());
         assertSame(rotator.getSigningKeys().ecKey(), ecStartup);
+        assertEquals(metric.count(SigningKeyRotator.METRIC_SIGNING_KEY_ACTIVATION_FAILED), 1);
+
+        // the faulty key is not cached so the repaired key is loaded from the store
+
+        addToStore(ZTSConsts.EC, ecNew);
+        publish(ecNew);
+        assertTrue(rotator.checkSigningKeys());
+        assertSame(rotator.getSigningKeys().ecKey(), ecNew);
+        assertEquals(storeLookups.get(), 2);
     }
 
     @Test
