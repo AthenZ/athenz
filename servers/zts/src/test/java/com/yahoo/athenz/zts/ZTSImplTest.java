@@ -51,6 +51,7 @@ import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigBoolean;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigCsv;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigInteger;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigLong;
+import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigString;
 import com.yahoo.athenz.common.server.workload.WorkloadRecord;
 import com.yahoo.athenz.common.utils.SignUtils;
 import com.yahoo.athenz.instance.provider.InstanceConfirmation;
@@ -2550,6 +2551,12 @@ public class ZTSImplTest {
         assertNotSame(ztsImpl.openIDConfig, previousOpenIDConfig);
         assertNotSame(ztsImpl.oauthConfig, previousOAuthConfig);
         assertSame(previousOpenIDConfig.getId_token_signing_alg_values_supported(), previousAlgValues);
+    }
+
+    @Test
+    public void testLockedValue() {
+        assertEquals(ZTSImpl.lockedValue(new DynamicConfigString("ec-1")).get(), "ec-1");
+        assertNull(ZTSImpl.lockedValue(new DynamicConfigString((String) null)).get());
     }
 
     @Test

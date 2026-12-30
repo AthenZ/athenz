@@ -112,6 +112,7 @@ import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import com.fasterxml.jackson.core.StreamReadConstraints;
@@ -1459,11 +1460,24 @@ public class ZTSImpl implements ZTSHandler {
         signingKeyRotator = new SigningKeyRotator(signingKeys,
                 (algorithm, keyId) -> privateKeyStore.getPrivateKey(ZTSConsts.ZTS_SERVICE, serverHostName,
                         serverRegion, algorithm, keyId),
-                dataStore::isZtsPublicKeyPublished, metric, ecKeyId::get, rsaKeyId::get, this::activateSigningKeys);
+                dataStore::isZtsPublicKeyPublished, metric, lockedValue(ecKeyId), lockedValue(rsaKeyId),
+                this::activateSigningKeys);
         signingKeyRotator.checkSigningKeys();
     }
 
-    void startSigningKeyRotator() {
+    static Supplier<String> lockedValue(final DynamicConfigString config) {
+
+        // DynamicConfig updates its non-volatile value while holding its own monitor,
+        // so the rotator thread must read it under the same monitor to see reloads
+
+        return () -> {
+            synchronized (config) {
+                return config.get();
+            }
+        };
+    }
+
+        void startSigningKeyRotator() {
         if (signingKeyRotator != null) {
             signingKeyRotator.start(getSigningKeyCheckIntervalSecs(
                     System.getProperty(ZTSConsts.ZTS_PROP_SIGNING_KEY_CHECK_INTERVAL)));

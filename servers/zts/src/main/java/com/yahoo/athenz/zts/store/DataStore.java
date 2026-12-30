@@ -675,13 +675,18 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
         }
         synchronized (ztsJwkMutex) {
             ztsSigningPublicKeys = publicKeys == null ? Collections.emptyList() : List.copyOf(publicKeys);
-        }
-        if (!ztsJwkFromSysAuth) {
-            return;
-        }
-        final DataCache sysAuthCache = getCacheStore().getIfPresent(ATHENZ_SYS_DOMAIN);
-        if (sysAuthCache != null) {
-            updateZtsJwkFromSysAuth(sysAuthCache.getDomainData(), true);
+            if (!ztsJwkFromSysAuth) {
+                return;
+            }
+
+            // read the cached domain under the lock: addDomainToCache stores a new domain
+            // before rebuilding under this lock, so this forced rebuild can never be
+            // applied after, and overwrite, the rebuild from a newer domain
+
+            final DataCache sysAuthCache = getCacheStore().getIfPresent(ATHENZ_SYS_DOMAIN);
+            if (sysAuthCache != null) {
+                updateZtsJwkFromSysAuth(sysAuthCache.getDomainData(), true);
+            }
         }
     }
 

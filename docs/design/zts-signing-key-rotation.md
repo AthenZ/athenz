@@ -328,6 +328,11 @@ About 65 upstream test references use the `protected` key fields directly.
 - **Discovery metadata.** The OpenID and OAuth metadata objects are never modified once
   published: `setupMetaConfigObjects` builds new ones (signing and DPoP algorithms) and swaps
   the `volatile` references, on rotation and when DPoP is enabled at startup.
+- **Concurrency.** The rotator reads each key id under its `DynamicConfigString`'s monitor, which
+  `DynamicConfig` holds when it writes its non-volatile value on a reload.
+  `DataStore.setZtsSigningPublicKeys` reads the cached `sys.auth` domain and rebuilds while
+  holding `ztsJwkMutex`; `addDomainToCache` stores a new domain before rebuilding under that lock,
+  so a rotation can't reapply an older domain over a newer one.
 - **Unusable candidates.** A key whose public key can't be extracted is dropped from the
   rotator's cache, so a key repaired in the store under the same id is reloaded next check.
 - **Check interval.** A missing, non-numeric or non-positive
