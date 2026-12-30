@@ -29,11 +29,11 @@ import com.yahoo.athenz.zts.SSHCertificates;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -52,7 +52,6 @@ public class CrypkiSSHSigner implements SSHSigner {
     private static final Pattern PRINCIPAL = Pattern.compile("[\\x21-\\x7e&&[^,]]+");
     private static final Pattern WILDCARD = Pattern.compile("[*?!]");
 
-    private final SSHKeyClient keyClient;
     private final SSHKeyMap keyMap;
     private final SSHRequestAuthorizer requestAuthorizer;
     private final int userValiditySecs;
@@ -60,7 +59,7 @@ public class CrypkiSSHSigner implements SSHSigner {
     private final String hostKeyIdSuffix;
     private final SSHCertificateMinter minter = new SSHCertificateMinter();
     private final SSHKeyIds keyIds = new SSHKeyIds();
-    private final Map<String, SSHCaKey> caKeys = new ConcurrentHashMap<>();
+    private final Map<String, SSHCaKey> caKeys = new HashMap<>();
     private Authorizer authorizer;
 
     public CrypkiSSHSigner(SSHKeyClient keyClient, SSHKeyMap keyMap) {
@@ -68,7 +67,6 @@ public class CrypkiSSHSigner implements SSHSigner {
     }
 
     public CrypkiSSHSigner(SSHKeyClient keyClient, SSHKeyMap keyMap, SSHRequestAuthorizer requestAuthorizer) {
-        this.keyClient = keyClient;
         this.keyMap = keyMap;
         this.requestAuthorizer = requestAuthorizer;
         this.userValiditySecs = validitySecs(SSHConsts.PROP_USER_CERT_EXPIRY_MINS,
@@ -76,6 +74,10 @@ public class CrypkiSSHSigner implements SSHSigner {
         this.hostValiditySecs = validitySecs(SSHConsts.PROP_HOST_CERT_EXPIRY_MINS,
                 SSHConsts.DEFAULT_HOST_CERT_EXPIRY_MINS);
         this.hostKeyIdSuffix = System.getProperty(SSHConsts.PROP_HOST_KEY_ID_SUFFIX, "");
+
+        // a missing or unsupported key must fail the startup and not the first request
+
+        keyMap.getKeyIds().forEach(id -> caKeys.put(id, SSHCaKey.load(keyClient, id)));
     }
 
     private static SSHRequestAuthorizer loadRequestAuthorizer() {
@@ -238,7 +240,7 @@ public class CrypkiSSHSigner implements SSHSigner {
     }
 
     private SSHCaKey caKey(String certType, String signerKeyId) {
-        return caKeys.computeIfAbsent(keyMap.resolve(certType, signerKeyId), id -> SSHCaKey.load(keyClient, id));
+        return caKeys.get(keyMap.resolve(certType, signerKeyId));
     }
 
     @Override

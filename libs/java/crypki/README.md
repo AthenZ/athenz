@@ -195,7 +195,9 @@ Settings:
 - `athenz.crypki.hsm.pin_path` (CloudHSM only)
 
 CA keys can be RSA (PKCS#1 v1.5) or EC P-256, P-384 and P-521. The KMS
-permissions are the same as for X.509: sign and get public key.
+permissions are the same as for X.509: sign and get public key. All keys in the
+map are loaded at startup, and ZTS does not start if one of them is missing or
+not supported. The sign permission is only checked by the first signature.
 
 Authorization: the default authorizer requires the `ssh_request` action on
 `<user authz domain>:aws.ssh_user.<user>` for each user in the request, or on

@@ -96,7 +96,7 @@ public final class SSHKeyMap {
     }
 
     /**
-     * All distinct backend keys, for backends that load their keys at startup.
+     * All distinct backend keys, which are loaded at startup.
      */
     public Collection<String> getKeyIds() {
         Set<String> keyIds = new LinkedHashSet<>();

@@ -293,6 +293,11 @@ public class CrypkiSSHSignerTest {
                 .getCertificates().get(0).getCertificate();
     }
 
+    private void assertNotCreated(String message) {
+        CrypkiException ex = expectThrows(CrypkiException.class, this::signer);
+        assertTrue(ex.getMessage().contains(message), ex.getMessage());
+    }
+
     private static void assertRejected(int code, String message, org.testng.Assert.ThrowingRunnable call) {
         ServerResourceException ex = expectThrows(ServerResourceException.class, call);
         assertEquals(ex.getCode(), code, ex.getMessage());
@@ -600,6 +605,18 @@ public class CrypkiSSHSignerTest {
     }
 
     @Test
+    public void testSourceAddressIsNeverResolved() {
+        // InetAddress only parses a value as an IPv6 literal, and never as a host
+        // name, if it has a colon and starts with a hex digit or a colon
+        for (String value : List.of(".a:1", "..:", "g:1", "abcd", "")) {
+            assertFalse(SSHSourceAddress.IPV6.matcher(value).matches(), value);
+        }
+        for (String value : List.of("::", "::1", "a:1", "a.b:1", "2001:DB8::1", "::ffff:10.1.1.1")) {
+            assertTrue(SSHSourceAddress.IPV6.matcher(value).matches(), value);
+        }
+    }
+
+    @Test
     public void testSubjectKeyTypes() throws Exception {
         CrypkiSSHSigner signer = signer();
         java.security.interfaces.RSAPublicKey rsa = (java.security.interfaces.RSAPublicKey) rsaKey(2048).getPublic();
@@ -662,21 +679,28 @@ public class CrypkiSSHSignerTest {
         assertSigned(cert, keys.get("host-ca"), "SHA512withRSA");
 
         algorithms.put("host-ca", "SHA256withRSAandMGF1");
-        assertRejected(500, "unsupported algorithm", () -> issue(signer(), null, request("host", "a")));
+        assertNotCreated("unsupported algorithm");
 
         keys.put("host-ca", ecKey("secp521r1"));
         algorithms.put("host-ca", "SHA512withECDSA");
         assertSigned(parse(issue(signer(), null, request("host", "a")), 2), keys.get("host-ca"), "SHA512withECDSA");
         algorithms.put("host-ca", "SHA256withECDSA");
-        assertRejected(500, "unsupported algorithm", () -> issue(signer(), null, request("host", "a")));
+        assertNotCreated("unsupported algorithm");
 
         algorithms.clear();
         keys.put("host-ca", ecKey("secp256k1"));
-        assertRejected(500, "unsupported type", () -> issue(signer(), null, request("host", "a")));
+        assertNotCreated("unsupported type");
         keys.put("host-ca", KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
-        assertRejected(500, "unsupported type", () -> issue(signer(), null, request("host", "a")));
+        assertNotCreated("unsupported type");
         keys.remove("host-ca");
-        assertRejected(500, "Unable to load", () -> issue(signer(), null, request("host", "a")));
+        assertNotCreated("Unable to load");
+
+        // every mapped key is checked and not just the default one
+
+        keys.put("host-ca", ecKey("secp384r1"));
+        signer();
+        keys.put("tenant-ca", ecKey("secp256k1"));
+        assertNotCreated("tenant-ca has unsupported type");
     }
 
     @Test
@@ -690,7 +714,9 @@ public class CrypkiSSHSignerTest {
                 .thenReturn(sign(ca, new byte[]{1}, "SHA384withECDSA"))
                 .thenReturn(new byte[]{1})
                 .thenThrow(new CrypkiException("denied"));
-        CrypkiSSHSigner signer = new CrypkiSSHSigner(SSHKeyClient.fromKms(kms), keyMap(DEFAULT_MAP));
+        CrypkiSSHSigner signer = new CrypkiSSHSigner(SSHKeyClient.fromKms(kms),
+                keyMap("{\"host\":{\"default\":\"host-ca\"}}"));
+        Mockito.verify(kms).getPublicKey("host-ca");
         assertSigned(parse(issue(signer, null, request("host", "a")), 2), ca, "SHA384withECDSA");
 
         // a signature that is not from the configured key is never returned
