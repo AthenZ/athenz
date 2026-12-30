@@ -26,6 +26,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Key id field of the certificates, which sshd logs on every login.
@@ -34,6 +36,7 @@ final class SSHKeyIds {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final DateTimeFormatter CR_TIME = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss");
+    private static final Pattern HOST_VALUE_INVALID = Pattern.compile("[^A-Za-z0-9._:/@-]");
     private static final int TRANS_ID_LENGTH = 5;
     private static final int KEY_ID_VERSION = 1;
     private static final int TOUCH_POLICY_NEVER = 1;
@@ -48,8 +51,11 @@ final class SSHKeyIds {
     /**
      * Version 1 of the YSSHCA key id. The PAM modules on the target hosts
      * parse this document and require every one of these fields.
+     *
+     * @param requester authenticated identity. The requestor in the request is
+     *        set by the client and not used.
      */
-    String user(SSHCertRequest request) {
+    String user(String requester, SSHCertRequest request) {
         final SSHCertRequestMeta meta = request.getCertRequestMeta();
         final String origin = emptyIfNull(meta.getOrigin());
         final byte[] transId = new byte[TRANS_ID_LENGTH];
@@ -58,7 +64,7 @@ final class SSHKeyIds {
         ObjectNode node = MAPPER.createObjectNode();
         request.getCertRequestData().getPrincipals().forEach(node.putArray("prins")::add);
         node.put("transID", Hex.toHexString(transId))
-                .put("reqUser", emptyIfNull(meta.getRequestor()))
+                .put("reqUser", requester)
                 .put("reqIP", SSHSourceAddress.isIpAddress(origin) ? origin : "")
                 .put("reqHost", origin)
                 .put("isFirefighter", false)
@@ -71,23 +77,32 @@ final class SSHKeyIds {
         return node.toString();
     }
 
-    String host(SSHCertRequest request, String suffix) {
+    /**
+     * The fields are plain text, so every value from the request is limited to
+     * characters that can't start another field or log line.
+     *
+     * @param requester authenticated identity, see {@link #user}
+     */
+    String host(String requester, SSHCertRequest request, String suffix) {
         final SSHCertRequestMeta meta = request.getCertRequestMeta();
         final List<String> keyIdPrincipals = meta.getKeyIdPrincipals();
         final List<String> principals = keyIdPrincipals == null || keyIdPrincipals.isEmpty()
                 ? request.getCertRequestData().getPrincipals() : keyIdPrincipals;
         final String transId = meta.getTransId() == null
                 ? String.valueOf(System.currentTimeMillis()) : meta.getTransId();
-        final String keyId = "prins=" + String.join(",", principals)
+        final String origin = hostValue(meta.getOrigin());
+        return "prins=" + principals.stream().map(SSHKeyIds::hostValue).collect(Collectors.joining(","))
                 + ", crTime=" + CR_TIME.format(LocalDateTime.now(ZoneOffset.UTC))
-                + ", host=" + meta.getOrigin()
-                + ", reqU=" + meta.getRequestor()
-                + ", reqIP=" + meta.getOrigin()
-                + ", transID=" + transId
+                + ", host=" + origin
+                + ", reqU=" + hostValue(requester)
+                + ", reqIP=" + origin
+                + ", transID=" + hostValue(transId)
                 + ", isHWKey=false, touchPolicy=0, isFirefighter=false, isHeadless=true"
                 + suffix;
-        // request values must not be able to add lines to the sshd log
-        return keyId.replaceAll("\\p{Cntrl}", "");
+    }
+
+    private static String hostValue(String value) {
+        return HOST_VALUE_INVALID.matcher(emptyIfNull(value)).replaceAll("_");
     }
 
     private static String emptyIfNull(String value) {

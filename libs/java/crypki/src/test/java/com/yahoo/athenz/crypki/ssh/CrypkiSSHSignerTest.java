@@ -222,6 +222,47 @@ public class CrypkiSSHSignerTest {
     }
 
     @Test
+    public void testKeyIdRequester() throws Exception {
+        allow("ssh.admin:aws.ssh_user.joe");
+        allow("sports:aws.ssh_host.api");
+        SSHCertRecord record = new SSHCertRecord();
+        record.setService("sports.api");
+        record.setPrincipals("host1");
+        CrypkiSSHSigner signer = signer();
+
+        // the requestor in the request is never used. for role certificates it
+        // is the principal that the certificate was issued to, if known
+
+        for (String rolePrincipal : new String[] {null, "", "weather.db"}) {
+            Mockito.when(principal.getRolePrincipalName()).thenReturn(rolePrincipal);
+            final String expected = "weather.db".equals(rolePrincipal) ? "weather.db" : "sports.api";
+
+            SSHCertRequest user = request("user", "joe");
+            user.getCertRequestMeta().setRequestor("other.user");
+            assertEquals(new ObjectMapper().readTree(parse(issue(signer, principal, user), 2).keyId)
+                    .get("reqUser").asText(), expected);
+
+            SSHCertRequest host = request("host", "host1");
+            host.getCertRequestMeta().setRequestor("other.user");
+            final String keyId = parse(signer.generateCertificate(principal, host, record, null, null)
+                    .getCertificates().get(0).getCertificate(), 2).keyId;
+            assertTrue(keyId.contains(", reqU=" + expected + ", "), keyId);
+        }
+    }
+
+    @Test
+    public void testHostKeyIdValues() throws Exception {
+        SSHCertRequest request = request("host", "host1");
+        request.getCertRequestMeta().setOrigin("10.1.2.3, isHWKey=true").setTransId("1\nfake")
+                .setKeyIdPrincipals(List.of("host1, reqU=other.user", "::1"));
+        final String keyId = parse(issue(signer(), null, request), 2).keyId;
+        assertEquals(keyId.replaceFirst("crTime=\\d{8}T\\d{6}", "crTime="),
+                "prins=host1__reqU_other.user,::1, crTime=, host=10.1.2.3__isHWKey_true, reqU=, "
+                + "reqIP=10.1.2.3__isHWKey_true, transID=1_fake, isHWKey=false, touchPolicy=0, "
+                + "isFirefighter=false, isHeadless=true");
+    }
+
+    @Test
     public void testUserAuthzDomain() throws Exception {
 
         // access in the domain of the principal does not count
@@ -375,7 +416,7 @@ public class CrypkiSSHSignerTest {
         Cert cert = parse(issue(signer(), principal, request), 2);
         assertTrue(cert.critical.isEmpty());
         assertEquals(cert.validBefore - cert.validAfter, 3600 + 3600);
-        assertTrue(cert.keyId.contains("\"reqUser\":\"\",\"reqIP\":\"\",\"reqHost\":\"host1.example.com\""));
+        assertTrue(cert.keyId.contains("\"reqUser\":\"sports.api\",\"reqIP\":\"\",\"reqHost\":\"host1.example.com\""));
     }
 
     @Test
@@ -401,8 +442,10 @@ public class CrypkiSSHSignerTest {
         CrypkiSSHSigner signer = signer();
         SSHCertRequest request = request("host", "host1.example.com", "10.1.2.3");
         request.getCertRequestData().setCommand("ignored").setSources(List.of("ignored"));
-        request.getCertRequestMeta().setRequestor("sports.api\nfake log line");
-        Cert cert = parse(signer.generateCertificate(null, request, null, "host", "tenant")
+        request.getCertRequestMeta().setRequestor("weather.api");
+        SSHCertRecord record = new SSHCertRecord();
+        record.setService("sports.api");
+        Cert cert = parse(signer.generateCertificate(null, request, record, "host", "tenant")
                 .getCertificates().get(0).getCertificate(), 2);
         assertEquals(cert.certType, 2);
         assertEquals(cert.principals, List.of("host1.example.com", "10.1.2.3"));
@@ -411,7 +454,7 @@ public class CrypkiSSHSignerTest {
         assertTrue(cert.extensions.isEmpty());
         assertSigned(cert, keys.get("tenant-ca"), "SHA256withECDSA");
         assertEquals(cert.keyId.replaceFirst("crTime=\\d{8}T\\d{6}", "crTime="),
-                "prins=host1.example.com,10.1.2.3, crTime=, host=10.1.2.3, reqU=sports.apifake log line, "
+                "prins=host1.example.com,10.1.2.3, crTime=, host=10.1.2.3, reqU=sports.api, "
                 + "reqIP=10.1.2.3, transID=1234, isHWKey=false, touchPolicy=0, isFirefighter=false, "
                 + "isHeadless=true. Example");
         Mockito.verifyNoInteractions(authorizer);

@@ -152,7 +152,7 @@ public class CrypkiSSHSigner implements SSHSigner {
         if (principals.stream().anyMatch(name -> WILDCARD.matcher(name).find())) {
             throw new CrypkiException(400, "Wildcards are not allowed in SSH host principals");
         }
-        final String keyId = keyIds.host(request, hostKeyIdSuffix);
+        final String keyId = keyIds.host(hostRequester(principal, certRecord), request, hostKeyIdSuffix);
         final String certificate = minter.mintHost(caKey(SSHConsts.CERT_TYPE_HOST, signerKeyId),
                 request.getCertRequestData().getPublicKey(), keyId, principals, hostValiditySecs);
         LOGGER.info("Issued SSH host certificate, key id: {}", keyId);
@@ -184,11 +184,28 @@ public class CrypkiSSHSigner implements SSHSigner {
         if (data.getCommand() != null && !data.getCommand().isEmpty()) {
             criticalOptions.put("force-command", data.getCommand());
         }
-        final String keyId = keyIds.user(request);
+        final String keyId = keyIds.user(requester(principal), request);
         final String certificate = minter.mintUser(caKey(SSHConsts.CERT_TYPE_USER, signerKeyId),
                 data.getPublicKey(), keyId, data.getPrincipals(), criticalOptions, userValiditySecs);
         LOGGER.info("Issued SSH user certificate to {}, key id: {}", principal.getFullName(), keyId);
         return certificate;
+    }
+
+    // the name of a role certificate principal is only its domain, so use the
+    // principal that the role certificate was issued to if it's available
+
+    private static String requester(Principal principal) {
+        final String rolePrincipal = principal.getRolePrincipalName();
+        return rolePrincipal == null || rolePrincipal.isEmpty() ? principal.getFullName() : rolePrincipal;
+    }
+
+    // for an instance register or refresh the server has verified the service
+
+    private static String hostRequester(Principal principal, SSHCertRecord certRecord) {
+        if (principal != null) {
+            return requester(principal);
+        }
+        return certRecord == null ? null : certRecord.getService();
     }
 
     // also applied to the request returned by the authorizer

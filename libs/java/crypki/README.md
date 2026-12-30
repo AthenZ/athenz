@@ -212,6 +212,7 @@ Request handling:
 
 - Legacy ssh `csr` values are converted by ZTS into certificate request data. The principals of a host csr must pass the same checks as those in a certificate request, otherwise the request fails.
 - IP addresses in a host certificate must be attested: the private IP address from the provider or the client IP address of the request. This does not depend on `athenz.zts.ssh_cert_validate_ip`.
+- The requester in the key id is the authenticated principal, or the service of the instance during a register or refresh. The `requestor` in the request is ignored. In the key id of host certificates any character other than letters, digits and `._:/@-` is replaced with `_`.
 - User names are converted to lower case before they are authorized and signed.
 - A public key and at least one principal are required. Key pairs are never generated and `touchPublicKey` is rejected.
 - For user certificates `sources` becomes the `source-address` option. It must only have IP addresses and CIDR blocks. `command` becomes `force-command`. Host certificates support neither.
