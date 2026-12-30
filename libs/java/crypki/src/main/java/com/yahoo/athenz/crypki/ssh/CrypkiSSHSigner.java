@@ -30,11 +30,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * In-process {@link SSHSigner}: mints OpenSSH host and user certificates and
@@ -163,6 +165,14 @@ public class CrypkiSSHSigner implements SSHSigner {
         if (principal == null) {
             throw new CrypkiException(403, "SSH user certificates require an authenticated principal");
         }
+
+        // access checks can ignore case but login names never do, so authorize
+        // and sign the same lower case names, as the ssh cert api already does
+
+        final SSHCertRequestData requestData = certRequest.getCertRequestData();
+        requestData.setPrincipals(requestData.getPrincipals().stream()
+                .map(name -> name.toLowerCase(Locale.ROOT)).collect(Collectors.toList()));
+
         final SSHCertRequest request = requestAuthorizer.authorizeUser(requireAuthorizer(), principal, certRequest);
         validate(request);
 

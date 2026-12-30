@@ -174,9 +174,11 @@ public class SSHCsrConverterTest {
             manager.setSSHSigner(signer);
             SSHCertRecord record = new SSHCertRecord();
             record.setService("sports.api");
-            assertTrue(manager.generateSSHIdentity(null, new InstanceIdentity().setName("sports.api"),
-                    "host1", csr, request, record, "host", true, Collections.emptySet(), null));
-            return record.getPrincipals();
+            boolean result = manager.generateSSHIdentity(null, new InstanceIdentity().setName("sports.api"),
+                    "host1", csr, request, record, "host", true, Set.of("10.1.2.3"), null);
+            Mockito.verify(signer, Mockito.times(result ? 1 : 0)).generateCertificate(Mockito.any(), Mockito.any(),
+                    Mockito.any(), Mockito.any(), Mockito.any());
+            return result ? record.getPrincipals() : null;
         } finally {
             manager.shutdown();
         }
@@ -197,5 +199,23 @@ public class SSHCsrConverterTest {
 
         assertEquals(Set.of(recordPrincipals(false, csr, null).split(",")), Set.of("host1", "key-id-name"));
         assertEquals(Set.of(recordPrincipals(false, null, request).split(",")), Set.of("host1", "key-id-name"));
+    }
+
+    @Test
+    public void testIPAddressMustBeAttested() throws Exception {
+        for (String ip : List.of("10.1.2.3", "10.1.2.4")) {
+            String csr = "{\"principals\":[\"host1\",\"" + ip + "\"],\"certtype\":\"host\"}";
+            SSHCertRequest request = new SSHCertRequest()
+                    .setCertRequestData(new SSHCertRequestData().setPrincipals(List.of("host1", ip)))
+                    .setCertRequestMeta(new SSHCertRequestMeta());
+            boolean attested = ip.equals("10.1.2.3");
+            assertEquals(recordPrincipals(true, csr, null) != null, attested);
+            assertEquals(recordPrincipals(true, null, request) != null, attested);
+
+            // other signers follow the setting, which is off by default
+
+            assertEquals(Set.of(recordPrincipals(false, csr, null).split(",")), Set.of("host1", ip));
+            assertEquals(Set.of(recordPrincipals(false, null, request).split(",")), Set.of("host1", ip));
+        }
     }
 }

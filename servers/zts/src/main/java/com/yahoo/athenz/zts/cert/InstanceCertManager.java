@@ -1225,9 +1225,14 @@ public class InstanceCertManager {
             return true;
         }
 
+        // signers that require the request data always have their ip addresses
+        // validated regardless of the configured setting
+
+        final boolean validateIPs = validateIPAddress.get()
+                || (sshSigner != null && sshSigner.isCertRequestDataRequired());
+
         LOGGER.debug("Validate CSR principals: {}", principals);
-        return validateSSHHostnames(hostname, principals, sshCertRecord, attestedSshCertPrincipals,
-                validateIPAddress.get());
+        return validateSSHHostnames(hostname, principals, sshCertRecord, attestedSshCertPrincipals, validateIPs);
     }
 
     boolean validateSSHHostnames(final String hostname, List<String> principals, SSHCertRecord sshCertRecord,

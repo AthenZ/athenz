@@ -19,12 +19,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yahoo.athenz.zts.SSHCertRequest;
 import com.yahoo.athenz.zts.SSHCertRequestMeta;
+import org.bouncycastle.util.encoders.Hex;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.HexFormat;
 import java.util.List;
 
 /**
@@ -52,7 +52,7 @@ final class SSHKeyIds {
 
         ObjectNode node = MAPPER.createObjectNode();
         request.getCertRequestData().getPrincipals().forEach(node.putArray("prins")::add);
-        node.put("transID", HexFormat.of().formatHex(transId))
+        node.put("transID", Hex.toHexString(transId))
                 .put("reqUser", emptyIfNull(meta.getRequestor()))
                 .put("reqIP", SSHSourceAddress.isIpAddress(origin) ? origin : "")
                 .put("reqHost", origin)

@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotEquals;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
@@ -194,6 +195,22 @@ public class CrypkiSSHSignerTest {
                         .setPublicKey(subjectKey + " comment\n"))
                 .setCertRequestMeta(new SSHCertRequestMeta().setCertType(type).setOrigin("10.1.2.3")
                         .setRequestor("sports.api").setTransId("1234"));
+    }
+
+    @Test
+    public void testUserNamesAreLowerCase() throws Exception {
+        allow("ssh.admin:aws.ssh_user.alice");
+        CrypkiSSHSigner signer = signer();
+        assertEquals(parse(issue(signer, principal, request("user", "ALICE")), 2).principals, List.of("alice"));
+        Mockito.verify(authorizer).access("ssh_request", "ssh.admin:aws.ssh_user.alice", principal, null);
+        Mockito.verifyNoMoreInteractions(authorizer);
+    }
+
+    @Test(timeOut = 10000)
+    public void testLongSourceAddress() {
+        for (String source : List.of(":".repeat(200000) + "x", "1".repeat(200000), "a.".repeat(100000))) {
+            assertFalse(SSHSourceAddress.isIpAddress(source));
+        }
     }
 
     @Test
