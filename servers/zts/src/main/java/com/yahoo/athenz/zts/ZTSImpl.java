@@ -1463,6 +1463,10 @@ public class ZTSImpl implements ZTSHandler {
                 dataStore::isZtsPublicKeyPublished, metric, lockedValue(ecKeyId), lockedValue(rsaKeyId),
                 this::activateSigningKeys);
         signingKeyRotator.checkSigningKeys();
+
+        // refuse to start if we'd fall back to a startup key that has been retired
+
+        signingKeyRotator.verifyStartupKeys();
     }
 
     static Supplier<String> lockedValue(final DynamicConfigString config) {

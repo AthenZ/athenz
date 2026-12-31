@@ -481,6 +481,89 @@ public class SigningKeyRotatorTest {
                 rsaKeyId::get, activations::add);
         rotator.runCheck();
         assertSame(rotator.getSigningKeys().ecKey(), ecStartup);
+        assertEquals(metric.count(SigningKeyRotator.METRIC_SIGNING_KEY_CHECK_FAILED), 1);
+    }
+
+    @Test
+    public void testRunCheckHandlesErrors() {
+        SigningKeyRotator rotator = new SigningKeyRotator(new ServerSigningKeys(rsaStartup, ecStartup, null),
+                (algorithm, keyId) -> {
+                    throw new OutOfMemoryError("simulated");
+                },
+                publicKey -> true, metric, () -> "ec-1", rsaKeyId::get, activations::add);
+        rotator.runCheck();
+        assertSame(rotator.getSigningKeys().ecKey(), ecStartup);
+        assertEquals(metric.count(SigningKeyRotator.METRIC_SIGNING_KEY_CHECK_FAILED), 1);
+    }
+
+    @Test
+    public void testVerifyStartupKeysNothingConfigured() {
+        publishedKeys.clear();
+        SigningKeyRotator rotator = rotator();
+        rotator.checkSigningKeys();
+
+        // without configured key ids the startup keys are used as before, even if retired
+
+        rotator.verifyStartupKeys();
+    }
+
+    @Test
+    public void testVerifyStartupKeysConfiguredKeyActive() {
+        addToStore(ZTSConsts.EC, ecNew);
+        publish(ecNew);
+        publishedKeys.remove(publishedEntry(ServerSigningKeys.publicKey(ecStartup)));
+        ecKeyId.set("ec-1");
+        rsaKeyId.set("rsa-0");
+
+        SigningKeyRotator rotator = rotator();
+        assertTrue(rotator.checkSigningKeys());
+        rotator.verifyStartupKeys();
+    }
+
+    @Test
+    public void testVerifyStartupKeysNotActivatedStartupKeyPublished() {
+        ecKeyId.set("ec-1");
+        SigningKeyRotator rotator = rotator();
+        assertFalse(rotator.checkSigningKeys());
+
+        // the configured key is missing but the startup key is still published
+
+        rotator.verifyStartupKeys();
+    }
+
+    @Test
+    public void testVerifyStartupKeysNotActivatedStartupKeyRetired() {
+        ecKeyId.set("ec-1");
+        publishedKeys.remove(publishedEntry(ServerSigningKeys.publicKey(ecStartup)));
+        SigningKeyRotator rotator = rotator();
+        assertFalse(rotator.checkSigningKeys());
+
+        IllegalStateException ex = expectThrows(IllegalStateException.class, rotator::verifyStartupKeys);
+        assertTrue(ex.getMessage().contains("ec-1"));
+        assertTrue(ex.getMessage().contains("ec-0"));
+    }
+
+    @Test
+    public void testVerifyStartupKeysStartupKeyWithoutId() {
+        ecKeyId.set("ec-1");
+        SigningKeyRotator rotator = rotator(new ServerSigningKeys(rsaStartup, withId(ecStartup, null), null));
+        assertFalse(rotator.checkSigningKeys());
+        assertThrows(IllegalStateException.class, rotator::verifyStartupKeys);
+    }
+
+    @Test
+    public void testVerifyStartupKeysAlgorithmWithoutStartupKey() {
+        rsaKeyId.set("rsa-1");
+        SigningKeyRotator rotator = rotator(new ServerSigningKeys(null, ecStartup, null));
+        assertFalse(rotator.checkSigningKeys());
+        rotator.verifyStartupKeys();
+    }
+
+    @Test
+    public void testNormalizeKeyId() {
+        assertNull(SigningKeyRotator.normalizeKeyId(null));
+        assertNull(SigningKeyRotator.normalizeKeyId("  "));
+        assertEquals(SigningKeyRotator.normalizeKeyId(" ec-1 "), "ec-1");
     }
 
     @Test

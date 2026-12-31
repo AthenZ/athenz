@@ -314,7 +314,8 @@ About 65 upstream test references use the `protected` key fields directly.
     RSA ids collide. A key loaded from the store is cached by id until it is activated, so a key
     waiting for publication is not re-fetched on every check. Checks run on one daemon thread
     (`scheduleWithFixedDelay`); exceptions are logged and the next check still runs.
-  - Metrics: `zts_signing_key_activated`, `zts_signing_key_activation_failed`.
+  - Metrics: `zts_signing_key_activated`, `zts_signing_key_activation_failed`,
+    `zts_signing_key_check_failed`.
 - **Only startup algorithms rotate.** A key id configured for an algorithm with no startup key, or
   whose startup key has no id, is an activation failure; the orig (algorithm-less) key is never
   rotated.
@@ -328,6 +329,16 @@ About 65 upstream test references use the `protected` key fields directly.
 - **Discovery metadata.** The OpenID and OAuth metadata objects are never modified once
   published: `setupMetaConfigObjects` builds new ones (signing and DPoP algorithms) and swaps
   the `volatile` references, on rotation and when DPoP is enabled at startup.
+- **Retired startup key.** After the startup check, `SigningKeyRotator.verifyStartupKeys` makes
+  ZTS fail to start (`IllegalStateException`) if, for an algorithm with a startup key, a key id
+  is configured, it was not activated (e.g. key store outage) and the startup key is not
+  published in `sys.auth.zts`. Otherwise the §4.4 guard would put a retired, possibly
+  compromised, key back in that host's JWKS. With no key id configured the startup key is used
+  as before. Trade-off: a pod restarting during a key store or ZMS outage crash-loops instead of
+  serving; running pods are not affected.
+- **Check failures.** The periodic check catches `Throwable` (anything escaping would stop the
+  scheduler) and increments `zts_signing_key_check_failed`; alert on it and on
+  `zts_signing_key_activation_failed`.
 - **Concurrency.** The rotator reads each key id under its `DynamicConfigString`'s monitor, which
   `DynamicConfig` holds when it writes its non-volatile value on a reload.
   `DataStore.setZtsSigningPublicKeys` reads the cached `sys.auth` domain and rebuilds while

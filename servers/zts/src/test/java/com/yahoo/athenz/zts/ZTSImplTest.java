@@ -2594,6 +2594,30 @@ public class ZTSImplTest {
     }
 
     @Test
+    public void testSigningKeyRotatorRefusesRetiredStartupKey() throws Exception {
+
+        DataStore sysAuthStore = createSysAuthJwkDataStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
+        ztsImpl.signingKeyRotator.close();
+
+        // the configured key can't be loaded and the startup key was retired from sys.auth.zts
+
+        ServerPrivateKey ecStartup = generateEcSigningKey("ec-0");
+        ztsImpl.signingKeys = new ServerSigningKeys(null, ecStartup, null);
+        ztsImpl.privateKeyStore = new PrivateKeyStore() {
+        };
+        loadSysAuthZtsKeys(sysAuthStore, generateEcSigningKey("ec-1"));
+
+        System.setProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID, "ec-1");
+        try {
+            assertThrows(IllegalStateException.class, ztsImpl::loadSigningKeyRotator);
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID);
+        }
+        assertSame(ztsImpl.getServerPrivateKey(ZTSConsts.EC), ecStartup);
+    }
+
+    @Test
     public void testActivateSigningKeysBeforeConsumersCreated() throws Exception {
 
         DataStore sysAuthStore = createSysAuthJwkDataStore();

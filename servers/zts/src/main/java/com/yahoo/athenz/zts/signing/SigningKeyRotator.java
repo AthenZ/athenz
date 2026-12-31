@@ -46,6 +46,7 @@ public final class SigningKeyRotator implements Closeable {
 
     static final String METRIC_SIGNING_KEY_ACTIVATED = "zts_signing_key_activated";
     static final String METRIC_SIGNING_KEY_ACTIVATION_FAILED = "zts_signing_key_activation_failed";
+    static final String METRIC_SIGNING_KEY_CHECK_FAILED = "zts_signing_key_check_failed";
 
     /**
      * Looks up a private key by algorithm and key id.
@@ -124,11 +125,47 @@ public final class SigningKeyRotator implements Closeable {
     }
 
     void runCheck() {
+
+        // the scheduler stops running the check if anything escapes, so we catch
+        // everything and count it to make sure the failure can be alerted on
+
         try {
             checkSigningKeys();
-        } catch (Exception ex) {
+        } catch (Throwable ex) {
             LOGGER.error("ZTS signing key check failed", ex);
+            metric.increment(METRIC_SIGNING_KEY_CHECK_FAILED);
         }
+    }
+
+    /**
+     * Verify that ZTS doesn't start serving with a retired startup key: for each algorithm
+     * with a configured key id that could not be activated, the startup key it falls back to
+     * must still be published in sys.auth.zts.
+     * @throws IllegalStateException if a configured key id is not active and the startup key
+     *         for that algorithm is not published
+     */
+    public synchronized void verifyStartupKeys() {
+        verifyStartupKey(ZTSConsts.EC, startupKeys.ecKey(), currentKeys.ecKey(), ecKeyId.get());
+        verifyStartupKey(ZTSConsts.RSA, startupKeys.rsaKey(), currentKeys.rsaKey(), rsaKeyId.get());
+    }
+
+    void verifyStartupKey(final String algorithm, final ServerPrivateKey startupKey,
+            final ServerPrivateKey currentKey, final String configuredKeyId) {
+
+        final String keyId = normalizeKeyId(configuredKeyId);
+        if (startupKey == null || keyId == null || keyId.equals(currentKey.getId())) {
+            return;
+        }
+        final PublicKeyEntry publicKey = ServerSigningKeys.publicKey(startupKey);
+        if (publicKey == null || !publishedKeyCheck.test(publicKey)) {
+            throw new IllegalStateException("ZTS " + algorithm + " signing key id " + keyId
+                    + " could not be activated and the startup key id " + startupKey.getId()
+                    + " is not published in sys.auth.zts");
+        }
+    }
+
+    static String normalizeKeyId(final String configuredKeyId) {
+        return configuredKeyId == null || configuredKeyId.isBlank() ? null : configuredKeyId.trim();
     }
 
     /**
@@ -178,7 +215,7 @@ public final class SigningKeyRotator implements Closeable {
     ServerPrivateKey resolveKey(final String algorithm, final ServerPrivateKey startupKey,
             final ServerPrivateKey currentKey, final String configuredKeyId) {
 
-        final String keyId = configuredKeyId == null || configuredKeyId.isBlank() ? null : configuredKeyId.trim();
+        final String keyId = normalizeKeyId(configuredKeyId);
 
         // only algorithms ZTS started with can be rotated
 
