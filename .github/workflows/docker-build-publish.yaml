@@ -45,7 +45,7 @@ jobs:
 
     steps:
       - name: Free Disk Space (Ubuntu)
-        uses: insightsengineering/disk-space-reclaimer@v1.1.2
+        uses: insightsengineering/disk-space-reclaimer@dae9fabcb8febe09f6585471948acf9dc9a57489 # v1.1.2
         with:
           # this might remove tools that are actually needed,
           # if set to "true" but frees about 6 GB
@@ -59,11 +59,11 @@ jobs:
 
       - name: GitHub Environment Variables Action
         id: env
-        uses: FranzDiebold/github-env-vars-action@v2
+        uses: FranzDiebold/github-env-vars-action@eca289d258cab206fbf074441d993b76882cdd5e # v2.10.0
 
       - name: Checkout repository
         id: checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Get Tag Name
         id: get_tag
@@ -92,19 +92,19 @@ jobs:
 
       - name: Setup Golang
         id: setup-go
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GOLANG_VERSION }}
 
       - name: Setup Node
         id: setup-node
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODEJS_VERSION }}
 
       - name: Setup Java
         id: setup-java
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: ${{ env.JAVA_DISTRO }}
@@ -113,7 +113,7 @@ jobs:
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v4
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.DOCKER_REGISTRY_URL }}/${{ env.DOCKER_REGISTRY_OWNER }}/${{ env.DOCKER_REGISTRY_IMAGE }}
           flavor: |
@@ -127,7 +127,7 @@ jobs:
 
       - name: Docker Login to registry ${{ env.DOCKER_REGISTRY_URL }}
         id: login
-        uses: docker/login-action@v2
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.DOCKER_REGISTRY_URL }}
           username: ${{ env.DOCKER_REGISTRY_USER }}
@@ -136,15 +136,15 @@ jobs:
 
       - name: Set up QEMU
         id: qemu
-        uses: docker/setup-qemu-action@v2
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v2
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build rdl-athenz-server Docker image
         id: build_rdl_athenz_server_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './rdl/rdl-gen-athenz-server'
           file: './docker/util/rdl-athenz-server/Dockerfile'
@@ -161,7 +161,7 @@ jobs:
 
       - name: Build rdl-athenz-java-model Docker image
         id: build_rdl_athenz_java_model_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './rdl/rdl-gen-athenz-java-model'
           file: './docker/util/rdl-athenz-java-model/Dockerfile'
@@ -178,7 +178,7 @@ jobs:
 
       - name: Build rdl-athenz-java-client Docker image
         id: build_rdl_athenz_java_client_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './rdl/rdl-gen-athenz-java-client'
           file: './docker/util/rdl-athenz-java-client/Dockerfile'
@@ -195,7 +195,7 @@ jobs:
 
       - name: Build rdl-athenz-go-model Docker image
         id: build_rdl_athenz_go_model_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './rdl/rdl-gen-athenz-go-model'
           file: './docker/util/rdl-athenz-go-model/Dockerfile'
@@ -212,7 +212,7 @@ jobs:
 
       - name: Build athenz-mvn-base Docker image
         id: build_athenz_mvn_base_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './'
           file: './docker/util/athenz-mvn-base/Dockerfile'
@@ -229,7 +229,7 @@ jobs:
 
       - name: Build athenz-builder Docker image
         id: build_athenz_builder_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './'
           file: './docker/util/athenz-builder/Dockerfile'
@@ -246,7 +246,7 @@ jobs:
 
       - name: Build athenz-zms Docker image
         id: build_athenz_zms_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './'
           file: './docker/zms/Dockerfile'
@@ -265,7 +265,7 @@ jobs:
 
       - name: Build athenz-zts Docker image
         id: build_athenz_zts_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './'
           file: './docker/zts/Dockerfile'
@@ -284,7 +284,7 @@ jobs:
 
       - name: Build athenz-zms-db Docker image
         id: build_athenz_zms_db_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './servers/zms/schema'
           file: './docker/db/zms/Dockerfile'
@@ -301,7 +301,7 @@ jobs:
 
       - name: Build athenz-zts-db Docker image
         id: build_athenz_zts_db_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './servers/zts/schema'
           file: './docker/db/zts/Dockerfile'
@@ -318,7 +318,7 @@ jobs:
 
       - name: Build athenz-cli-util Docker image
         id: build_athenz_cli_util_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './'
           file: './docker/util/Dockerfile'
@@ -335,7 +335,7 @@ jobs:
 
       - name: Build athenz-setup-env Docker image
         id: build_athenz_setup_env_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './'
           file: './docker/setup-scripts/Dockerfile'
@@ -352,7 +352,7 @@ jobs:
 
       - name: Build athenz-ui Docker image
         id: build_athenz_ui_docker
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: './ui'
           file: './docker/ui/Dockerfile'
