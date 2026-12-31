@@ -88,20 +88,4 @@ describe('AuthStrategy Test', () => {
         expect(req.clearCookie).toBeFalsy();
         expect(req.authSvcToken).toEqual('aa');
     });
-    test('should create authSvcToken from header', () => {
-        const AuthStrategy = require('../../../server/handlers/AuthStrategy');
-        let authStrategy = new AuthStrategy({}, config, {});
-        expect(authStrategy).not.toBeNull();
-        const req = {
-            cookies: [],
-            headers: {
-                token: 'v=1;d=athenz;n=unit-test;',
-            },
-            session: {},
-            originalUrl: '/dummy',
-        };
-        authStrategy.authenticate(req);
-        expect(req.clearCookie).toBeFalsy();
-        expect(req.authSvcToken).not.toBeNull();
-    });
 });

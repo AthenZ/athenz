@@ -16,26 +16,68 @@
 const passport = require('passport-strategy');
 const util = require('util');
 const auth_core = require('@athenz/auth-core');
+const PublicKeyStore = require('./PublicKeyStore');
 const authority = new auth_core.PrincipalAuthority();
-authority.setKeyStore(require('./PublicKeyStore'));
+authority.setKeyStore(PublicKeyStore);
 const q = require('querystring');
 const fs = require('fs');
-const crypto = require('crypto');
 const debug = require('debug')('AthenzUI:server:strategies:AuthStrategy');
 
-// Helper functions for User Authentication
-function signToken(token, authKey, version) {
-    const data = token + ';bk=' + version;
-    let pk = crypto.createSign('sha256');
-    pk.update(data);
-    let sig = pk.sign(authKey, 'base64', 'base64');
+const ZMS_DOMAIN = 'sys.auth';
+const ZMS_SERVICE = 'zms';
+const TOKEN_ALLOWED_OFFSET = 300;
 
-    // This is to put the 'y' in 'ybase64'
-    sig = sig.replace(/\+/g, '.');
-    sig = sig.replace(/\//g, '_');
-    sig = sig.replace(/=/g, '-');
+// Nothing is allowed to follow the ZMS signature. Fields after it are not
+// covered by that signature, so they can't be trusted.
+const SIGNED_TOKEN_REGEX = /^(?:(?!;s=).)+;s=[A-Za-z0-9._-]+$/;
 
-    return data + ';bs=' + sig;
+/**
+ * Sign the user token as its authorized service. The token header is supplied
+ * by the client and our signature on it is made with the UI service key. The
+ * token must be a valid user token that ZMS has issued for the UI service,
+ * otherwise anyone could get their own data signed by that key.
+ *
+ * @param {String} signedToken user token as returned by ZMS
+ * @param {Object} options userDomain, service, authKey and keyVersion
+ * @returns {String|undefined} signed token, undefined if token is not valid
+ */
+function signUserToken(signedToken, options) {
+    if (!SIGNED_TOKEN_REGEX.test(signedToken)) {
+        console.error('Failed to sign user token, invalid token format');
+        return undefined;
+    }
+
+    try {
+        const token = new auth_core.PrincipalToken(signedToken);
+        if (
+            token.getDomain().toLowerCase() !== options.userDomain.toLowerCase()
+        ) {
+            console.error('Failed to sign user token, not a user token');
+            return undefined;
+        }
+
+        // always the ZMS key, regardless of what the token asks for
+        const zmsPublicKey = PublicKeyStore.getPublicKey(
+            ZMS_DOMAIN,
+            ZMS_SERVICE,
+            token.getKeyId()
+        );
+        if (!token.validate(zmsPublicKey, TOKEN_ALLOWED_OFFSET, false)) {
+            console.error('Failed to sign user token, validation failure');
+            return undefined;
+        }
+
+        // throws if the token was not issued for our service
+        token.signForAuthorizedService(
+            options.service,
+            options.keyVersion,
+            options.authKey
+        );
+        return token.getSignedToken();
+    } catch (err) {
+        console.error('Failed to sign user token, %s', err.message);
+        return undefined;
+    }
 }
 
 /**
@@ -54,6 +96,7 @@ function Strategy(expressApp, config, secrets) {
 
     // Typically key is serviceFQN (ex: athenz.ui)
     const key = 'keys/' + config.athenzDomainService + '.pem';
+    this.service = config.athenzDomainService;
     this.keyVersion = config.authKeyVersion;
     this.authKey = fs.readFileSync(key, 'utf8');
     this.cookieName = config.cookieName;
@@ -85,11 +128,12 @@ Strategy.prototype.authenticate = function (req, options) {
         req.authSvcToken = req.cookies[this.cookieName];
     } else if (req.headers.token && req.headers.token !== 'undefined') {
         if (this.authKey) {
-            req.authSvcToken = signToken(
-                req.headers.token,
-                this.authKey,
-                this.keyVersion
-            );
+            req.authSvcToken = signUserToken(req.headers.token, {
+                userDomain: this.userDomain,
+                service: this.service,
+                authKey: this.authKey,
+                keyVersion: this.keyVersion,
+            });
         } else {
             console.error('Failed to sign user token, authKey not found');
         }
