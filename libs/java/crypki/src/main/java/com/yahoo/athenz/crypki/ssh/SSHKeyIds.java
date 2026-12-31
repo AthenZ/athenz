@@ -18,14 +18,12 @@ package com.yahoo.athenz.crypki.ssh;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yahoo.athenz.zts.SSHCertRequest;
-import com.yahoo.athenz.zts.SSHCertRequestMeta;
 import org.bouncycastle.util.encoders.Hex;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -54,10 +52,10 @@ final class SSHKeyIds {
      *
      * @param requester authenticated identity. The requestor in the request is
      *        set by the client and not used.
+     * @param request request with the origin set by the server to the client IP
      */
     String user(String requester, SSHCertRequest request) {
-        final SSHCertRequestMeta meta = request.getCertRequestMeta();
-        final String origin = emptyIfNull(meta.getOrigin());
+        final String origin = emptyIfNull(request.getCertRequestMeta().getOrigin());
         final byte[] transId = new byte[TRANS_ID_LENGTH];
         random.nextBytes(transId);
 
@@ -78,25 +76,22 @@ final class SSHKeyIds {
     }
 
     /**
-     * The fields are plain text, so every value from the request is limited to
-     * characters that can't start another field or log line.
+     * The fields are plain text, so every value is limited to characters that
+     * can't start another field or log line. The key id principals and the
+     * transaction id in the request are not verified, so they are not used.
      *
      * @param requester authenticated identity, see {@link #user}
      */
     String host(String requester, SSHCertRequest request, String suffix) {
-        final SSHCertRequestMeta meta = request.getCertRequestMeta();
-        final List<String> keyIdPrincipals = meta.getKeyIdPrincipals();
-        final List<String> principals = keyIdPrincipals == null || keyIdPrincipals.isEmpty()
-                ? request.getCertRequestData().getPrincipals() : keyIdPrincipals;
-        final String transId = meta.getTransId() == null
-                ? String.valueOf(System.currentTimeMillis()) : meta.getTransId();
-        final String origin = hostValue(meta.getOrigin());
-        return "prins=" + principals.stream().map(SSHKeyIds::hostValue).collect(Collectors.joining(","))
+        final String origin = hostValue(request.getCertRequestMeta().getOrigin());
+        final String principals = request.getCertRequestData().getPrincipals().stream()
+                .map(SSHKeyIds::hostValue).collect(Collectors.joining(","));
+        return "prins=" + principals
                 + ", crTime=" + CR_TIME.format(LocalDateTime.now(ZoneOffset.UTC))
                 + ", host=" + origin
                 + ", reqU=" + hostValue(requester)
                 + ", reqIP=" + origin
-                + ", transID=" + hostValue(transId)
+                + ", transID=" + System.currentTimeMillis()
                 + ", isHWKey=false, touchPolicy=0, isFirefighter=false, isHeadless=true"
                 + suffix;
     }

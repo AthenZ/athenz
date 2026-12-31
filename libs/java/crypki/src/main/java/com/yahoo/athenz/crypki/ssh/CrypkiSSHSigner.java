@@ -252,11 +252,15 @@ public class CrypkiSSHSigner implements SSHSigner {
         }
     }
 
+    // the message is returned to the client, so it only has the reason if the
+    // request is rejected. server errors can have the names of the backend keys
+
     private static ServerResourceException serverException(String message, RuntimeException ex) {
         LOGGER.error(message, ex);
         final int code = ex instanceof CrypkiException ? ((CrypkiException) ex).getCode()
                 : ServerResourceException.INTERNAL_SERVER_ERROR;
-        ServerResourceException converted = new ServerResourceException(code, message + ": " + ex.getMessage());
+        ServerResourceException converted = new ServerResourceException(code,
+                code >= ServerResourceException.INTERNAL_SERVER_ERROR ? message : message + ": " + ex.getMessage());
         converted.initCause(ex);
         return converted;
     }

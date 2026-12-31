@@ -33,6 +33,8 @@ import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -135,6 +137,7 @@ public class SSHCsrConverterTest {
             assertEquals(manager.isSSHCertRequestDataRequired(), dataRequired);
             SSHCertRecord record = new SSHCertRecord();
             record.setService("sports.api");
+            record.setClientIP("10.1.2.3");
             boolean result = manager.generateSSHIdentity(null, new InstanceIdentity().setName("sports.api"),
                     "host1", csr, null, record, certType, true, Collections.emptySet(), null);
             ArgumentCaptor<SSHCertRequest> captor = ArgumentCaptor.forClass(SSHCertRequest.class);
@@ -159,7 +162,7 @@ public class SSHCsrConverterTest {
         assertNull(signedRequest(true, false, SIA_HOST_CSR, "host"));
         assertNull(signedRequest(true, true, SIA_HOST_CSR, "user"));
 
-        String userCsr = "{\"principals\":[\"joe\"],\"certtype\":\"user\"}";
+        String userCsr = "{\"principals\":[\"joe\"],\"certtype\":\"user\",\"reqip\":\"10.1.2.3\"}";
         assertTrue(SSHCsrConverter.convert(userCsr, "user").equals(signedRequest(true, true, userCsr, "user")));
     }
 
@@ -207,6 +210,64 @@ public class SSHCsrConverterTest {
 
         assertEquals(Set.of(recordPrincipals(false, csr, null).split(",")), Set.of("host1", "key-id-name"));
         assertEquals(Set.of(recordPrincipals(false, null, request).split(",")), Set.of("host1", "key-id-name"));
+    }
+
+    @Test
+    public void testOriginIsClientIP() throws Exception {
+        for (boolean dataRequired : new boolean[] {true, false}) {
+            SSHSigner signer = Mockito.mock(SSHSigner.class);
+            Mockito.when(signer.isCertRequestDataRequired()).thenReturn(dataRequired);
+            InstanceCertManager manager = new InstanceCertManager(null, null, null, new DynamicConfigBoolean(true));
+            try {
+                manager.setSSHSigner(signer);
+                SSHCertRecord record = new SSHCertRecord();
+                record.setService("sports.api");
+                record.setClientIP("10.1.2.3");
+                InstanceIdentity identity = new InstanceIdentity().setName("sports.api");
+                String csr = "{\"principals\":[\"vm1\"],\"certtype\":\"host\",\"reqip\":\"10.9.9.9\"}";
+
+                if (dataRequired) {
+                    manager.generateSSHIdentity(null, identity, "host1", csr, null, record, "host", true,
+                            Set.of("vm1"), null);
+                    manager.generateSSHIdentity(null, identity, "host1", null, originRequest("host"), record, "host",
+                            true, Set.of("vm1"), null);
+                }
+                manager.generateSSHIdentity(null, identity, null, csr.replace("host", "user"), null, null, "user",
+                        true, Collections.emptySet(), null, "10.1.2.3");
+                manager.generateSSHIdentity(null, identity, null, null, originRequest("user"), null, "user", true,
+                        Collections.emptySet(), null, "10.1.2.3");
+                manager.generateSSHCertificates(null, originRequest("user"), null, "10.1.2.3");
+
+                // the origin is not known without a client ip address or record
+
+                manager.generateSSHIdentity(null, identity, null, null, originRequest("user"), null, "user", true,
+                        Collections.emptySet(), null);
+
+                ArgumentCaptor<SSHCertRequest> captor = ArgumentCaptor.forClass(SSHCertRequest.class);
+                Mockito.verify(signer, Mockito.times(dataRequired ? 6 : 4)).generateCertificate(Mockito.any(),
+                        captor.capture(), Mockito.any(), Mockito.any(), Mockito.any());
+                List<String> origins = new ArrayList<>();
+                captor.getAllValues().stream().filter(request -> request.getCertRequestMeta() != null)
+                        .forEach(request -> origins.add(request.getCertRequestMeta().getOrigin()));
+                assertEquals(origins, dataRequired
+                        ? Arrays.asList("10.1.2.3", "10.1.2.3", "10.1.2.3", "10.1.2.3", "10.1.2.3", null)
+                        : List.of("10.9.9.9", "10.9.9.9", "10.9.9.9"));
+
+                // a request without the meta object is left for the signer to reject
+
+                SSHCertRequest noMeta = new SSHCertRequest();
+                manager.setSSHRequestOrigin(noMeta, "10.1.2.3");
+                assertNull(noMeta.getCertRequestMeta());
+            } finally {
+                manager.shutdown();
+            }
+        }
+    }
+
+    private static SSHCertRequest originRequest(String certType) {
+        return new SSHCertRequest()
+                .setCertRequestData(new SSHCertRequestData().setPrincipals(List.of("vm1")))
+                .setCertRequestMeta(new SSHCertRequestMeta().setCertType(certType).setOrigin("10.9.9.9"));
     }
 
     @Test

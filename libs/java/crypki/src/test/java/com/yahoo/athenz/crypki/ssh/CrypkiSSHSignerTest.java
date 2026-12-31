@@ -252,13 +252,14 @@ public class CrypkiSSHSignerTest {
 
     @Test
     public void testHostKeyIdValues() throws Exception {
-        SSHCertRequest request = request("host", "host1");
+        SSHCertRequest request = request("host", "host1;=reqU=other.user");
         request.getCertRequestMeta().setOrigin("10.1.2.3, isHWKey=true").setTransId("1\nfake")
                 .setKeyIdPrincipals(List.of("host1, reqU=other.user", "::1"));
         final String keyId = parse(issue(signer(), null, request), 2).keyId;
-        assertEquals(keyId.replaceFirst("crTime=\\d{8}T\\d{6}", "crTime="),
-                "prins=host1__reqU_other.user,::1, crTime=, host=10.1.2.3__isHWKey_true, reqU=, "
-                + "reqIP=10.1.2.3__isHWKey_true, transID=1_fake, isHWKey=false, touchPolicy=0, "
+        assertEquals(keyId.replaceFirst("crTime=\\d{8}T\\d{6}", "crTime=")
+                        .replaceFirst("transID=\\d{13}", "transID="),
+                "prins=host1__reqU_other.user, crTime=, host=10.1.2.3__isHWKey_true, reqU=, "
+                + "reqIP=10.1.2.3__isHWKey_true, transID=, isHWKey=false, touchPolicy=0, "
                 + "isFirefighter=false, isHeadless=true");
     }
 
@@ -296,6 +297,15 @@ public class CrypkiSSHSignerTest {
     private void assertNotCreated(String message) {
         CrypkiException ex = expectThrows(CrypkiException.class, this::signer);
         assertTrue(ex.getMessage().contains(message), ex.getMessage());
+    }
+
+    // the reason of a server error is only available as the cause
+
+    private static void assertServerError(String reason, org.testng.Assert.ThrowingRunnable call) {
+        ServerResourceException ex = expectThrows(ServerResourceException.class, call);
+        assertEquals(ex.getCode(), 500);
+        assertEquals(ex.getMessage(), "Unable to generate SSH certificate");
+        assertTrue(ex.getCause().getMessage().contains(reason), ex.getCause().getMessage());
     }
 
     private static void assertRejected(int code, String message, org.testng.Assert.ThrowingRunnable call) {
@@ -447,7 +457,7 @@ public class CrypkiSSHSignerTest {
         parse(issue(noPrefix, principal, request("user", "joe")), 2);
 
         noPrefix.setAuthorizer(null);
-        assertRejected(500, "Authorizer not set", () -> issue(noPrefix, principal, request("user", "joe")));
+        assertServerError("Authorizer not set", () -> issue(noPrefix, principal, request("user", "joe")));
     }
 
     @Test
@@ -467,20 +477,20 @@ public class CrypkiSSHSignerTest {
         assertTrue(cert.critical.isEmpty());
         assertTrue(cert.extensions.isEmpty());
         assertSigned(cert, keys.get("tenant-ca"), "SHA256withECDSA");
-        assertEquals(cert.keyId.replaceFirst("crTime=\\d{8}T\\d{6}", "crTime="),
+        assertEquals(cert.keyId.replaceFirst("crTime=\\d{8}T\\d{6}", "crTime=")
+                        .replaceFirst("transID=\\d{13}", "transID="),
                 "prins=host1.example.com,10.1.2.3, crTime=, host=10.1.2.3, reqU=sports.api, "
-                + "reqIP=10.1.2.3, transID=1234, isHWKey=false, touchPolicy=0, isFirefighter=false, "
+                + "reqIP=10.1.2.3, transID=, isHWKey=false, touchPolicy=0, isFirefighter=false, "
                 + "isHeadless=true. Example");
         Mockito.verifyNoInteractions(authorizer);
 
-        request.getCertRequestMeta().setTransId(null).setKeyIdPrincipals(List.of("api.sports.example.com"));
+        // the values set by the client are not used
+
+        request.getCertRequestMeta().setTransId("5678").setKeyIdPrincipals(List.of("api.sports.example.com"));
         cert = parse(issue(signer, null, request), 2);
-        assertTrue(cert.keyId.startsWith("prins=api.sports.example.com, "));
+        assertTrue(cert.keyId.startsWith("prins=host1.example.com,10.1.2.3, "));
         assertTrue(cert.keyId.matches(".*transID=\\d{13}, .*"));
         assertSigned(cert, keys.get("host-ca"), "SHA384withECDSA");
-
-        request.getCertRequestMeta().setKeyIdPrincipals(Collections.emptyList());
-        assertTrue(parse(issue(signer, null, request), 2).keyId.startsWith("prins=host1.example.com,10.1.2.3, "));
 
         assertRejected(400, "Wildcards", () -> issue(signer, null, request("host", "*.example.com")));
     }
@@ -730,9 +740,9 @@ public class CrypkiSSHSignerTest {
 
         // a signature that is not from the configured key is never returned
 
-        assertRejected(500, "does not match", () -> issue(signer, null, request("host", "a")));
-        assertRejected(500, "SSH signing failed", () -> issue(signer, null, request("host", "a")));
-        assertRejected(500, "denied", () -> issue(signer, null, request("host", "a")));
+        assertServerError("does not match SSH CA key host-ca", () -> issue(signer, null, request("host", "a")));
+        assertServerError("SSH signing failed for key host-ca", () -> issue(signer, null, request("host", "a")));
+        assertServerError("denied", () -> issue(signer, null, request("host", "a")));
         Mockito.verify(kms, Mockito.times(1)).getPublicKey("host-ca");
         Mockito.verify(kms, Mockito.never()).getCaCertificate(Mockito.any());
     }

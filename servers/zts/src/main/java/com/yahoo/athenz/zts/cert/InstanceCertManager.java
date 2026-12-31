@@ -894,7 +894,7 @@ public class InstanceCertManager {
     }
 
     public SSHCertificates generateSSHCertificates(Principal principal, SSHCertRequest certRequest,
-            String signerKeyId) {
+            String signerKeyId, final String clientIP) {
 
         if (sshSigner == null) {
             LOGGER.error("SSH Signer is not available");
@@ -910,6 +910,8 @@ public class InstanceCertManager {
             sshCertRecord = getSSHCertRecord(meta.getInstanceId(), meta.getAthenzService());
         }
 
+        setSSHRequestOrigin(certRequest, clientIP);
+
         // ssh signer is responsible for all authorization checks and processing
         // of this request. the signer already was given the authorizer object
         // that it can use for those checks.
@@ -918,6 +920,16 @@ public class InstanceCertManager {
             return sshSigner.generateCertificate(principal, certRequest, sshCertRecord, null, signerKeyId);
         } catch (ServerResourceException ex) {
             throw ZTSUtils.error(ex);
+        }
+    }
+
+    /**
+     * The origin in the request is set by the client. Signers that require the
+     * request data get the address that the server received the request from.
+     */
+    void setSSHRequestOrigin(SSHCertRequest certRequest, final String clientIP) {
+        if (isSSHCertRequestDataRequired() && certRequest.getCertRequestMeta() != null) {
+            certRequest.getCertRequestMeta().setOrigin(clientIP);
         }
     }
 
@@ -994,6 +1006,15 @@ public class InstanceCertManager {
             final String csr, SSHCertRequest sshCertRequest, SSHCertRecord sshCertRecord,
             final String certType, boolean refreshRequest, Set<String> attestedSshCertPrincipals,
             final String signerKeyId) {
+        return generateSSHIdentity(principal, identity, hostname, csr, sshCertRequest, sshCertRecord, certType,
+                refreshRequest, attestedSshCertPrincipals, signerKeyId,
+                sshCertRecord == null ? null : sshCertRecord.getClientIP());
+    }
+
+    public boolean generateSSHIdentity(Principal principal, InstanceIdentity identity, final String hostname,
+            final String csr, SSHCertRequest sshCertRequest, SSHCertRecord sshCertRecord,
+            final String certType, boolean refreshRequest, Set<String> attestedSshCertPrincipals,
+            final String signerKeyId, final String clientIP) {
 
         // in addition to our ssh signer, we must either have a non-empty
         // ssh csr or a cert request object
@@ -1056,8 +1077,7 @@ public class InstanceCertManager {
                 sshCertRequest = SSHCsrConverter.convert(csr, certType);
                 if (sshCertRequest == null || (ZTSConsts.ZTS_SSH_HOST.equals(certType)
                         && !validPrincipals(hostname, sshCertRecord, sshCertRequest, attestedSshCertPrincipals))) {
-                    LOGGER.error("SSH CSR conversion failed, principal: {}, hostname: {}, csr: {}",
-                            principal, hostname, csr);
+                    LOGGER.error("SSH CSR conversion failed, principal: {}, hostname: {}", principal, hostname);
                     return false;
                 }
             }
@@ -1070,6 +1090,8 @@ public class InstanceCertManager {
             final SSHCertRequestData requestData = sshCertRequest.getCertRequestData();
             updateSSHHostPrincipals(requestData == null ? null : requestData.getPrincipals(), null, sshCertRecord);
         }
+
+        setSSHRequestOrigin(sshCertRequest, clientIP);
 
         SSHCertificates sshCerts;
         try {

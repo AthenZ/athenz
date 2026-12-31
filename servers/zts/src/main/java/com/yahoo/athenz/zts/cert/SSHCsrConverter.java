@@ -65,16 +65,17 @@ final class SSHCsrConverter {
         try {
             csr = JSON_MAPPER.readValue(sshCsr, Csr.class);
         } catch (Exception ex) {
-            LOGGER.error("Unable to parse SSH CSR: {}", sshCsr, ex);
+            // the csr is set by the client and the parser message can include parts of it
+            LOGGER.error("Unable to parse SSH CSR: {}", ex.getClass().getSimpleName());
             return null;
         }
         if (csr == null || !certType.equals(csr.certtype)) {
-            LOGGER.error("SSH CSR is not for certificate type {}: {}", certType, sshCsr);
+            LOGGER.error("SSH CSR is not for certificate type {}", certType);
             return null;
         }
 
         if (hasNull(csr.principals) || hasNull(csr.xPrincipals)) {
-            LOGGER.error("SSH CSR has a null principal: {}", sshCsr);
+            LOGGER.error("SSH CSR has a null principal");
             return null;
         }
 

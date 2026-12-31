@@ -7884,7 +7884,7 @@ public class ZTSImplTest {
         Mockito.when(instanceManager.updateX509CertRecord(Mockito.any())).thenReturn(true);
         Mockito.when(instanceManager.generateSSHIdentity(Mockito.any(), Mockito.any(), Mockito.any(), eq("ssh-csr"),
                 Mockito.any(), Mockito.any(), eq("user"), Mockito.anyBoolean(), Mockito.anySet(),
-                Mockito.any())).thenReturn(false);
+                Mockito.any(), eq(MOCKCLIENTADDR))).thenReturn(false);
 
         path = Paths.get("src/test/resources/athenz.instanceid.pem");
         String pem = new String(Files.readAllBytes(path));
@@ -8848,7 +8848,7 @@ public class ZTSImplTest {
 
         InstanceIdentity identity = new InstanceIdentity().setName("athenz.production");
         Mockito.when(instanceManager.generateSSHIdentity(principal, identity, null, "ssh-csr",
-                null, null, "user", true, null, null)).thenReturn(true);
+                null, null, "user", true, null, null, MOCKCLIENTADDR)).thenReturn(true);
 
         ztsImpl.instanceCertManager = instanceManager;
 
@@ -8900,7 +8900,7 @@ public class ZTSImplTest {
 
         Mockito.doReturn(true).when(instanceManager).generateSSHIdentity(Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean(),
-                Mockito.anySet(), Mockito.any());
+                Mockito.anySet(), Mockito.any(), Mockito.any());
 
         ztsImpl.instanceCertManager = instanceManager;
 
@@ -8932,7 +8932,7 @@ public class ZTSImplTest {
                     "athenz.provider", "athenz", "production", "1001", info));
             Mockito.verify(instanceManager, atLeastOnce()).generateSSHIdentity(Mockito.any(), Mockito.any(),
                     Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), eq("user"), Mockito.anyBoolean(),
-                    Mockito.anySet(), signerKeyId.capture());
+                    Mockito.anySet(), signerKeyId.capture(), eq(MOCKCLIENTADDR));
             assertEquals(signerKeyId.getValue(), setting[2]);
         }
 
@@ -8942,7 +8942,7 @@ public class ZTSImplTest {
         ztsImpl.postInstanceRefreshInformation(context, "athenz.provider", "athenz", "production", "1001", info);
         Mockito.verify(instanceManager, atLeastOnce()).generateSSHIdentity(Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), eq("user"), Mockito.anyBoolean(),
-                Mockito.anySet(), signerKeyId.capture());
+                Mockito.anySet(), signerKeyId.capture(), eq(MOCKCLIENTADDR));
         assertEquals(signerKeyId.getValue(), "domain-ca");
     }
 
@@ -8979,7 +8979,7 @@ public class ZTSImplTest {
 
         InstanceIdentity identity = new InstanceIdentity().setName("athenz.production");
         Mockito.when(instanceManager.generateSSHIdentity(principal, identity, null, "ssh-csr",
-                null, null, "user", true, null, null)).thenReturn(true);
+                null, null, "user", true, null, null, MOCKCLIENTADDR)).thenReturn(true);
 
         ztsImpl.instanceCertManager = instanceManager;
 
@@ -9030,7 +9030,7 @@ public class ZTSImplTest {
 
         InstanceIdentity identity = new InstanceIdentity().setName("athenz.production");
         Mockito.when(instanceManager.generateSSHIdentity(principal, identity, null, "ssh-csr",
-                null, null, "user", true, Collections.emptySet(), null)).thenReturn(false);
+                null, null, "user", true, Collections.emptySet(), null, MOCKCLIENTADDR)).thenReturn(false);
 
         ztsImpl.instanceCertManager = instanceManager;
 
@@ -10505,7 +10505,8 @@ public class ZTSImplTest {
         certRequest.setCertRequestMeta(meta);
 
         InstanceCertManager instanceManager = Mockito.spy(ztsImpl.instanceCertManager);
-        Mockito.when(instanceManager.generateSSHCertificates(Mockito.any(), eq(certRequest), Mockito.any()))
+        Mockito.when(instanceManager.generateSSHCertificates(Mockito.any(), eq(certRequest), Mockito.any(),
+                eq(MOCKCLIENTADDR)))
                 .thenReturn(certs);
 
         ztsImpl.instanceCertManager = instanceManager;
@@ -10559,7 +10560,8 @@ public class ZTSImplTest {
         certRequest.setCertRequestMeta(meta);
 
         InstanceCertManager instanceManager = Mockito.spy(ztsImpl.instanceCertManager);
-        Mockito.when(instanceManager.generateSSHCertificates(Mockito.any(), eq(certRequest), Mockito.any()))
+        Mockito.when(instanceManager.generateSSHCertificates(Mockito.any(), eq(certRequest), Mockito.any(),
+                eq(MOCKCLIENTADDR)))
                 .thenThrow(new ResourceException(400, "Failed to get ssh certs"));
 
         ztsImpl.instanceCertManager = instanceManager;

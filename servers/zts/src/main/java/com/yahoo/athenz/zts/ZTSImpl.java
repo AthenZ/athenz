@@ -6093,7 +6093,7 @@ public class ZTSImpl implements ZTSHandler {
             identity = processProviderX509RefreshRequest(ctx, domainData, principal, domain, service,
                     provider, instanceId, info, cert, serviceIdentity, caller);
         } else {
-            identity = processProviderSSHRefreshRequest(domainData, principal, domain, provider, instanceId,
+            identity = processProviderSSHRefreshRequest(ctx, domainData, principal, domain, provider, instanceId,
                     sshCsr, info, serviceIdentity, caller);
         }
 
@@ -6366,8 +6366,8 @@ public class ZTSImpl implements ZTSHandler {
         return ((value1 == null && value2 != null) || (value1 != null && !value1.equals(value2)));
     }
 
-    InstanceIdentity processProviderSSHRefreshRequest(DomainData domainData, final Principal principal,
-            final String domain, final String provider, final String instanceId, final String sshCsr,
+    InstanceIdentity processProviderSSHRefreshRequest(ResourceContext ctx, DomainData domainData,
+            final Principal principal, final String domain, final String provider, final String instanceId, final String sshCsr,
             InstanceRefreshInformation info, com.yahoo.athenz.zms.ServiceIdentity serviceIdentity,
             final String caller) {
 
@@ -6381,7 +6381,8 @@ public class ZTSImpl implements ZTSHandler {
         if (!instanceCertManager.generateSSHIdentity(principal, identity, null, sshCsr, info.getSshCertRequest(),
                 null, ZTSConsts.ZTS_SSH_USER, true, Collections.emptySet(),
                 getServiceSshKeySignerId(domainData, serviceIdentity,
-                        validateSshCertSignerKeyId(info.getSshCertSignerKeyId())))) {
+                        validateSshCertSignerKeyId(info.getSshCertSignerKeyId())),
+                ServletRequestUtil.getRemoteAddress(ctx.request()))) {
             throw serverError("unable to generate ssh identity", caller, domain, principalDomain);
         }
         metric.stopTiming(timerSSHCertMetric, null, principalDomain);
@@ -6801,7 +6802,8 @@ public class ZTSImpl implements ZTSHandler {
         SSHCertificates certs;
         try {
             final String signerKeyId = getPrincipalDomainSignerKeyId(null, domainName, principal.getName(), null, false);
-            certs = instanceCertManager.generateSSHCertificates(principal, certRequest, signerKeyId);
+            certs = instanceCertManager.generateSSHCertificates(principal, certRequest, signerKeyId,
+                    ServletRequestUtil.getRemoteAddress(ctx.request()));
         } catch (ResourceException ex) {
             throw error(ex.getCode(), ex.getMessage(), caller, domainName, principalDomain);
         }
