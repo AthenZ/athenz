@@ -41,6 +41,7 @@ import java.util.Set;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
@@ -161,13 +162,18 @@ public class SSHCsrConverterTest {
     }
 
     private static String recordPrincipals(boolean dataRequired, String csr, SSHCertRequest request) throws Exception {
+        HostnameResolver resolver = Mockito.mock(HostnameResolver.class);
+        Mockito.when(resolver.isValidHostname("host1")).thenReturn(true);
+        return recordPrincipals(dataRequired, csr, request, resolver);
+    }
+
+    private static String recordPrincipals(boolean dataRequired, String csr, SSHCertRequest request,
+            HostnameResolver resolver) throws Exception {
         SSHSigner signer = Mockito.mock(SSHSigner.class);
         Mockito.when(signer.isCertRequestDataRequired()).thenReturn(dataRequired);
         Mockito.when(signer.generateCertificate(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any())).thenReturn(new SSHCertificates()
                         .setCertificates(Collections.singletonList(new SSHCertificate().setCertificate("cert"))));
-        HostnameResolver resolver = Mockito.mock(HostnameResolver.class);
-        Mockito.when(resolver.isValidHostname("host1")).thenReturn(true);
 
         InstanceCertManager manager = new InstanceCertManager(null, null, resolver, new DynamicConfigBoolean(true));
         try {
@@ -175,7 +181,7 @@ public class SSHCsrConverterTest {
             SSHCertRecord record = new SSHCertRecord();
             record.setService("sports.api");
             boolean result = manager.generateSSHIdentity(null, new InstanceIdentity().setName("sports.api"),
-                    "host1", csr, request, record, "host", true, Set.of("10.1.2.3"), null);
+                    "host1", csr, request, record, "host", true, Set.of("10.1.2.3", "vm1"), null);
             Mockito.verify(signer, Mockito.times(result ? 1 : 0)).generateCertificate(Mockito.any(), Mockito.any(),
                     Mockito.any(), Mockito.any(), Mockito.any());
             return result ? record.getPrincipals() : null;
@@ -208,6 +214,29 @@ public class SSHCsrConverterTest {
         assertNull(SSHCsrConverter.convert(csr.replace("}", ",\"xprincipals\":[\"host1\"]}"), "host"));
         assertNull(SSHCsrConverter.convert("{\"xprincipals\":[null],\"certtype\":\"host\"}", "host"));
         assertNull(SSHCsrConverter.convert("{\"principals\":[null],\"certtype\":\"user\"}", "user"));
+    }
+
+    @Test
+    public void testAttestedPrincipalsWithoutResolver() throws Exception {
+        Map<List<String>, Boolean> principals = Map.of(
+                List.of("vm1", "10.1.2.3"), true,
+                List.of("vm1", "10.1.2.4"), false,
+                List.of("vm1", "host1"), false,
+                List.of("vm1", "api.sports.athenz.cloud"), false);
+        for (Map.Entry<List<String>, Boolean> entry : principals.entrySet()) {
+            String csr = "{\"principals\":[\"" + String.join("\",\"", entry.getKey()) + "\"],\"certtype\":\"host\"}";
+            SSHCertRequest request = new SSHCertRequest()
+                    .setCertRequestData(new SSHCertRequestData().setPrincipals(entry.getKey()))
+                    .setCertRequestMeta(new SSHCertRequestMeta());
+            assertEquals(recordPrincipals(true, csr, null, null) != null, entry.getValue().booleanValue(), csr);
+            assertEquals(recordPrincipals(true, null, request, null) != null, entry.getValue().booleanValue(), csr);
+
+            // unchanged for other signers: the csr is not validated without
+            // a resolver and the certificate request is always rejected
+
+            assertNotNull(recordPrincipals(false, csr, null, null));
+            assertNull(recordPrincipals(false, null, request, null));
+        }
     }
 
     @Test
