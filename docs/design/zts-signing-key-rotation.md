@@ -331,8 +331,10 @@ About 65 upstream test references use the `protected` key fields directly.
   the `volatile` references, on rotation and when DPoP is enabled at startup.
 - **Retired startup key.** After the startup check, `SigningKeyRotator.verifyStartupKeys` makes
   ZTS fail to start (`IllegalStateException`) if, for an algorithm with a startup key, a key id
-  is configured, it was not activated (e.g. key store outage) and the startup key is not
-  published in `sys.auth.zts`. Otherwise the §4.4 guard would put a retired, possibly
+  is configured, ZTS is still signing with the startup key (the configured key was not
+  activated, e.g. key store outage, or the configured id is the startup key's own id) and the
+  startup key is not published in `sys.auth.zts` with the same key. A replacement key that was
+  activated already passed the same check. Otherwise the §4.4 guard would put a retired, possibly
   compromised, key back in that host's JWKS. With no key id configured the startup key is used
   as before. Trade-off: a pod restarting during a key store or ZMS outage crash-loops instead of
   serving; running pods are not affected.

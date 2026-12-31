@@ -139,10 +139,10 @@ public final class SigningKeyRotator implements Closeable {
 
     /**
      * Verify that ZTS doesn't start serving with a retired startup key: for each algorithm
-     * with a configured key id that could not be activated, the startup key it falls back to
-     * must still be published in sys.auth.zts.
-     * @throws IllegalStateException if a configured key id is not active and the startup key
-     *         for that algorithm is not published
+     * with a configured key id that is still on its startup key (the configured key could not
+     * be activated, or the configured id is the startup key's own id), the startup key must be
+     * published in sys.auth.zts with the same key.
+     * @throws IllegalStateException if such a startup key is not published
      */
     public synchronized void verifyStartupKeys() {
         verifyStartupKey(ZTSConsts.EC, startupKeys.ecKey(), currentKeys.ecKey(), ecKeyId.get());
@@ -152,15 +152,19 @@ public final class SigningKeyRotator implements Closeable {
     void verifyStartupKey(final String algorithm, final ServerPrivateKey startupKey,
             final ServerPrivateKey currentKey, final String configuredKeyId) {
 
+        // a replacement key only becomes active after passing the publication check, so
+        // only the startup key needs verifying here - including when the configured id
+        // is the startup key's own id, since that never goes through activation
+
         final String keyId = normalizeKeyId(configuredKeyId);
-        if (startupKey == null || keyId == null || keyId.equals(currentKey.getId())) {
+        if (startupKey == null || keyId == null || currentKey != startupKey) {
             return;
         }
         final PublicKeyEntry publicKey = ServerSigningKeys.publicKey(startupKey);
         if (publicKey == null || !publishedKeyCheck.test(publicKey)) {
             throw new IllegalStateException("ZTS " + algorithm + " signing key id " + keyId
-                    + " could not be activated and the startup key id " + startupKey.getId()
-                    + " is not published in sys.auth.zts");
+                    + " is configured but ZTS would sign with the startup key id " + startupKey.getId()
+                    + ", which is not published with the same key in sys.auth.zts");
         }
     }
 

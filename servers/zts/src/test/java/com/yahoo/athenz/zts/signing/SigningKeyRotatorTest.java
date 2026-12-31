@@ -544,6 +544,33 @@ public class SigningKeyRotatorTest {
     }
 
     @Test
+    public void testVerifyStartupKeysConfiguredStartupKeyId() {
+        ecKeyId.set("ec-0");
+        SigningKeyRotator rotator = rotator();
+        assertFalse(rotator.checkSigningKeys());
+
+        // configuring the startup key's own id still requires it to be published
+
+        rotator.verifyStartupKeys();
+        publishedKeys.remove(publishedEntry(ServerSigningKeys.publicKey(ecStartup)));
+        IllegalStateException ex = expectThrows(IllegalStateException.class, rotator::verifyStartupKeys);
+        assertTrue(ex.getMessage().contains("ec-0"));
+    }
+
+    @Test
+    public void testVerifyStartupKeysConfiguredStartupKeyIdDifferentKey() throws Exception {
+        ecKeyId.set("ec-0");
+        publishedKeys.remove(publishedEntry(ServerSigningKeys.publicKey(ecStartup)));
+        publish(withId(ecKey("unused"), "ec-0"));
+        SigningKeyRotator rotator = rotator();
+        assertFalse(rotator.checkSigningKeys());
+
+        // a different key published under the startup key's id doesn't count
+
+        assertThrows(IllegalStateException.class, rotator::verifyStartupKeys);
+    }
+
+    @Test
     public void testVerifyStartupKeysStartupKeyWithoutId() {
         ecKeyId.set("ec-1");
         SigningKeyRotator rotator = rotator(new ServerSigningKeys(rsaStartup, withId(ecStartup, null), null));
