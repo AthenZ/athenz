@@ -1,10 +1,11 @@
 {
   "name": "@athenz/auth-core",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Core interfaces for authorization",
   "main": "index.js",
   "author": "Athenz Team",
   "license": "Apache-2.0",
+  "files": ["index.js", "logger.js", "config", "src"],
   "repository": {
     "type": "git",
     "url": "git@github.com/AthenZ/athenz.git"
