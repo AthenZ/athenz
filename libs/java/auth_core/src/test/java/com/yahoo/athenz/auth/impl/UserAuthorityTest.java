@@ -90,6 +90,26 @@ public class UserAuthorityTest {
         Mockito.verify(pam, Mockito.never()).authenticate(anyString(), anyString());
     }
 
+    @DataProvider
+    public Object[][] nulCredentials() {
+        return new Object[][] {{"testuser:\0"}, {"testuser:\0testpwd"}, {"testuser:testpwd\0"}, {"testuser\0x:testpwd"}, {"\0:testpwd"}};
+    }
+
+    @Test(dataProvider = "nulCredentials")
+    public void testUserAuthorityNulCredentials(final String credentials) throws PAMException {
+
+        PAM pam = Mockito.mock(PAM.class);
+        Mockito.when(pam.authenticate(anyString(), anyString())).thenReturn(Mockito.mock(UnixUser.class));
+        UserAuthority userAuthority = new UserAuthority();
+        userAuthority.setPAM(pam);
+
+        final String creds = "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
+        StringBuilder errMsg = new StringBuilder();
+        assertNull(userAuthority.authenticate(creds, "10.72.118.45", "GET", errMsg));
+        assertEquals(errMsg.toString(), "UserAuthority:authenticate: invalid character in credentials");
+        Mockito.verify(pam, Mockito.never()).authenticate(anyString(), anyString());
+    }
+
     @Test
     public void testGetPAM() throws PAMException {
         UserAuthority userAuthority = new UserAuthority();

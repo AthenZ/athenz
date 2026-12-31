@@ -140,6 +140,15 @@ public class UserAuthority implements Authority {
             return null;
         }
 
+        // native code treats the nul character as the end of the string so a
+        // value that is not empty here could still be processed as an empty one
+
+        if (decodedCreds.indexOf('\0') != -1) {
+            errMsg.append("UserAuthority:authenticate: invalid character in credentials");
+            LOG.error(errMsg.toString());
+            return null;
+        }
+
         // we need to catch all exceptions here and just return
         // failure to allow other authorities to handle authentication
         // if necessary

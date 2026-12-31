@@ -224,6 +224,24 @@ public class LDAPAuthorityTest {
     }
 
     @DataProvider
+    public Object[][] nulCredentials() {
+        return new Object[][] {{"testuser:\0"}, {"testuser:\0testpwd"}, {"testuser:testpwd\0"}, {"testuser\0x:testpwd"}, {"\0:testpwd"}};
+    }
+
+    @Test(dataProvider = "nulCredentials")
+    public void testLDAPAuthorityNulCredentials(final String credentials) throws NamingException {
+
+        LDAPAuthority authority = spy(new LDAPAuthority());
+        authority.initialize();
+        doReturn(mock(DirContext.class)).when(authority).getDirContext(anyString(), anyString());
+
+        StringBuilder authErrMsg = new StringBuilder();
+        assertNull(authority.authenticate(basicCreds(credentials), "", "", authErrMsg));
+        assertEquals(authErrMsg.toString(), "LDAPAuthority: authenticate: invalid character in credentials");
+        verify(authority, never()).getDirContext(anyString(), anyString());
+    }
+
+    @DataProvider
     public Object[][] bindNames() {
         return new Object[][] {
             {"testuser", "cn=testuser,o=Athenz"},
