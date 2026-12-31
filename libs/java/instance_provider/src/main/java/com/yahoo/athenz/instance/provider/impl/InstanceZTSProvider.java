@@ -76,9 +76,7 @@ public class InstanceZTSProvider implements InstanceProvider {
     KeyStore keyStore = null;
     Set<String> dnsSuffixes = null;
     String provider = null;
-    String keyId = null;
-    JWSSigner signer = null;
-    JWSAlgorithm sigAlg = null;
+    volatile SigningKey signingKey = null;
     Set<String> principals = null;
     String principalRoleDomain = null;
     String principalRoleName = null;
@@ -153,16 +151,36 @@ public class InstanceZTSProvider implements InstanceProvider {
         jwtProcessor = JwtsHelper.getJWTProcessor(new JwtsSigningKeyResolver(System.getProperty(ZTS_PROP_PROVIDER_JKWS_URI), null));
     }
 
+    static final class SigningKey {
+        final String keyId;
+        final JWSAlgorithm sigAlg;
+        final JWSSigner signer;
+
+        SigningKey(String keyId, JWSAlgorithm sigAlg, JWSSigner signer) {
+            this.keyId = keyId;
+            this.sigAlg = sigAlg;
+            this.signer = signer;
+        }
+    }
+
+    /**
+     * Set the private key used to sign register tokens. May be called more than once,
+     * e.g. when the server rotates its signing key; the key id, algorithm and signer
+     * are replaced together.
+     * @param key private key
+     * @param keyId key identifier
+     * @param sigAlg JWS signing algorithm
+     */
     @Override
     public void setPrivateKey(PrivateKey key, String keyId, String sigAlg) {
 
-        this.keyId = keyId;
-        this.sigAlg = JWSAlgorithm.parse(sigAlg);
+        final JWSSigner signer;
         try {
-            this.signer = JwtsHelper.getJWSSigner(key);
+            signer = JwtsHelper.getJWSSigner(key);
         } catch (JOSEException ex) {
             throw new IllegalArgumentException("Unable to create signer: " + ex.getMessage());
         }
+        signingKey = new SigningKey(keyId, JWSAlgorithm.parse(sigAlg), signer);
     }
 
     @Override
@@ -405,14 +423,15 @@ public class InstanceZTSProvider implements InstanceProvider {
                 .claim(CLAIM_CLIENT_ID, principal)
                 .build();
 
+        final SigningKey key = signingKey;
         try {
             SignedJWT signedJWT = new SignedJWT(
-                    new JWSHeader.Builder(sigAlg)
-                            .keyID(keyId)
+                    new JWSHeader.Builder(key.sigAlg)
+                            .keyID(key.keyId)
                             .type(new JOSEObjectType(HDR_TOKEN_JWT))
                             .build(),
                     claimsSet);
-            signedJWT.sign(signer);
+            signedJWT.sign(key.signer);
             final String registerToken = signedJWT.serialize();
 
             // finally return our token to the caller

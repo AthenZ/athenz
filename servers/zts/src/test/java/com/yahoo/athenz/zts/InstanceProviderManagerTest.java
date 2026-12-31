@@ -31,6 +31,8 @@ import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertSame;
+import static org.testng.Assert.assertThrows;
 
 import com.yahoo.athenz.auth.ServerPrivateKey;
 import com.yahoo.athenz.common.metrics.Metric;
@@ -239,6 +241,114 @@ public class InstanceProviderManagerTest {
         InstanceProvider client = provider.getProvider("sys.auth.zts", new HostnameResolver(){}, null);
         assertNotNull(client);
         client.close();
+    }
+
+    @Test
+    public void testSetServerPrivateKey() {
+
+        PrivateKey ecPrivateKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        InstanceProviderManager manager = new InstanceProviderManager(null, null, null,
+                new ServerPrivateKey(ecPrivateKey, "ec-0"), null, null, null);
+
+        final String className = "com.yahoo.athenz.zts.KeyRecordingInstanceProvider";
+        KeyRecordingInstanceProvider ztsProvider = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                className, "sys.auth.zts", null, new HostnameResolver(){}, null);
+        KeyRecordingInstanceProvider otherProvider = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                className, "sys.auth.other", null, new HostnameResolver(){}, null);
+        assertEquals(ztsProvider.keyIds, List.of("ec-0"));
+        assertTrue(otherProvider.keyIds.isEmpty());
+
+        // only the cached zts provider gets the new key
+
+        manager.setServerPrivateKey(new ServerPrivateKey(ecPrivateKey, "ec-1"));
+        assertEquals(ztsProvider.keyIds, List.of("ec-0", "ec-1"));
+        assertTrue(otherProvider.keyIds.isEmpty());
+        assertSame(manager.getClassProvider(className, "sys.auth.zts", null, new HostnameResolver(){}, null),
+                ztsProvider);
+    }
+
+    @Test
+    public void testSetServerPrivateKeyRollback() {
+
+        PrivateKey ecPrivateKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        InstanceProviderManager manager = new InstanceProviderManager(null, null, null,
+                new ServerPrivateKey(ecPrivateKey, "ec-0"), null, null, null);
+
+        // two cached sys.auth.zts providers, e.g. after the provider endpoint class changed
+
+        KeyRecordingInstanceProvider accepting = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                "com.yahoo.athenz.zts.KeyRecordingInstanceProvider", "sys.auth.zts", null,
+                new HostnameResolver(){}, null);
+        KeyRecordingInstanceProvider rejecting = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                "com.yahoo.athenz.zts.KeyRecordingInstanceProvider$Second", "sys.auth.zts", null,
+                new HostnameResolver(){}, null);
+
+        ServerPrivateKey rejectedKey = new ServerPrivateKey(ecPrivateKey,
+                KeyRecordingInstanceProvider.SECOND_REJECTED_KEY_ID);
+        assertThrows(IllegalArgumentException.class, () -> manager.setServerPrivateKey(rejectedKey));
+
+        // whichever order the providers were updated in, both end up on the previous key
+
+        assertEquals(accepting.keyIds.get(accepting.keyIds.size() - 1), "ec-0");
+        assertEquals(rejecting.keyIds, List.of("ec-0"));
+
+        manager.setServerPrivateKey(new ServerPrivateKey(ecPrivateKey, "ec-1"));
+        assertEquals(accepting.keyIds.get(accepting.keyIds.size() - 1), "ec-1");
+        assertEquals(rejecting.keyIds, List.of("ec-0", "ec-1"));
+    }
+
+    @Test
+    public void testSetServerPrivateKeyProviderNameSuffix() {
+
+        PrivateKey ecPrivateKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        InstanceProviderManager manager = new InstanceProviderManager(null, null, null,
+                new ServerPrivateKey(ecPrivateKey, "ec-0"), null, null, null);
+
+        // a provider whose name merely ends with sys.auth.zts must never get the zts key
+
+        KeyRecordingInstanceProvider suffixProvider = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                "com.yahoo.athenz.zts.KeyRecordingInstanceProvider", "acme-sys.auth.zts", null,
+                new HostnameResolver(){}, null);
+        manager.setServerPrivateKey(new ServerPrivateKey(ecPrivateKey, "ec-1"));
+        assertTrue(suffixProvider.keyIds.isEmpty());
+    }
+
+    @Test
+    public void testSetServerPrivateKeyRejected() {
+
+        PrivateKey ecPrivateKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        InstanceProviderManager manager = new InstanceProviderManager(null, null, null,
+                new ServerPrivateKey(ecPrivateKey, "ec-0"), null, null, null);
+
+        final String className = "com.yahoo.athenz.zts.KeyRecordingInstanceProvider";
+        KeyRecordingInstanceProvider ztsProvider = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                className, "sys.auth.zts", null, new HostnameResolver(){}, null);
+
+        ServerPrivateKey rejectedKey = new ServerPrivateKey(ecPrivateKey, KeyRecordingInstanceProvider.REJECTED_KEY_ID);
+        assertThrows(IllegalArgumentException.class, () -> manager.setServerPrivateKey(rejectedKey));
+        assertEquals(ztsProvider.keyIds, List.of("ec-0"));
+
+        manager.setServerPrivateKey(new ServerPrivateKey(ecPrivateKey, "ec-1"));
+        assertEquals(ztsProvider.keyIds, List.of("ec-0", "ec-1"));
+    }
+
+    @Test
+    public void testSetServerPrivateKeyDuringProviderCreation() {
+
+        PrivateKey ecPrivateKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        InstanceProviderManager manager = new InstanceProviderManager(null, null, null,
+                new ServerPrivateKey(ecPrivateKey, "ec-0"), null, null, null);
+
+        KeyRecordingInstanceProvider.initializeHook =
+                () -> manager.setServerPrivateKey(new ServerPrivateKey(ecPrivateKey, "ec-1"));
+        try {
+            KeyRecordingInstanceProvider ztsProvider = (KeyRecordingInstanceProvider) manager.getClassProvider(
+                    "com.yahoo.athenz.zts.KeyRecordingInstanceProvider", "sys.auth.zts", null,
+                    new HostnameResolver(){}, null);
+            assertEquals(ztsProvider.keyIds, List.of("ec-0", "ec-1"));
+        } finally {
+            KeyRecordingInstanceProvider.initializeHook = null;
+        }
     }
 
     @Test

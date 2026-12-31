@@ -33,6 +33,24 @@ public interface PrivateKeyStore {
     }
 
     /**
+     * Retrieve the private key with the given key id for this Athenz Server
+     * instance and crypto algorithm. Used by servers that rotate their signing
+     * keys at runtime: the store may hold several keys per algorithm and must
+     * return exactly the requested one.
+     * @param service Athenz service (zms or zts) requesting private key
+     * @param serverHostName hostname of the Athenz Server instance
+     * @param serverRegion Athenz server region
+     * @param algorithm Requested algorithm - rsa or ec
+     * @param keyId identifier of the requested key
+     * @return private key with the given id, or null if not available or
+     *         the store does not support key lookup by id
+     */
+    default ServerPrivateKey getPrivateKey(String service, String serverHostName,
+            String serverRegion, String algorithm, String keyId) {
+        return null;
+    }
+
+    /**
      * Retrieve the application secret based on the configured key name as char[].
      * The application name specifies what component is this secret for;
      * for example, jdbc for accessing the secret for the jdbc user.

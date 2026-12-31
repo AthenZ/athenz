@@ -244,7 +244,7 @@ public class ExternalPdpTokenProcessorTest {
                 .userDomain(zts.userDomain)
                 .spiffeUriManager(zts.spiffeUriManager)
                 .tokenIssuanceConfig(zts.tokenIssuanceConfig)
-                .signingKeys(zts.keyAlgoForJsonWebObjects, zts.privateRSAKey, zts.privateECKey, zts.privateOrigKey)
+                .signingKeys(zts.keyAlgoForJsonWebObjects, zts::getSigningKeys)
                 .legacyFlow(zts::processAccessTokenRequestType)
                 .build();
     }

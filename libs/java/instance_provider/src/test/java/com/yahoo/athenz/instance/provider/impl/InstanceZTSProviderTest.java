@@ -692,6 +692,47 @@ public class InstanceZTSProviderTest {
     }
 
     @Test
+    public void testSetPrivateKeyReplacesSigningKey() throws Exception {
+
+        InstanceZTSProvider provider = new InstanceZTSProvider();
+        provider.initialize("provider", "com.yahoo.athenz.instance.provider.impl.InstanceZTSProvider", null, null);
+
+        PrivateKey ecKey = Crypto.loadPrivateKey(new String(Files.readAllBytes(
+                Paths.get("./src/test/resources/unit_test_ec_private.key"))));
+        java.security.KeyPairGenerator rsaGenerator = java.security.KeyPairGenerator.getInstance("RSA");
+        rsaGenerator.initialize(2048);
+        PrivateKey rsaKey = rsaGenerator.generateKeyPair().getPrivate();
+
+        InstanceConfirmation confirmation = new InstanceConfirmation();
+        confirmation.setDomain("sports");
+        confirmation.setService("api");
+        confirmation.setProvider("sys.auth.zts");
+        Map<String, String> attrs = new HashMap<>();
+        attrs.put(InstanceProvider.ZTS_INSTANCE_ID, "id001");
+        confirmation.setAttributes(attrs);
+
+        provider.setPrivateKey(ecKey, "ec-1", "ES256");
+        SignedJWT jwt = SignedJWT.parse(provider.getInstanceRegisterToken(confirmation).getAttestationData());
+        assertEquals(jwt.getHeader().getKeyID(), "ec-1");
+        assertEquals(jwt.getHeader().getAlgorithm(), JWSAlgorithm.ES256);
+
+        provider.setPrivateKey(rsaKey, "rsa-2", "RS256");
+        jwt = SignedJWT.parse(provider.getInstanceRegisterToken(confirmation).getAttestationData());
+        assertEquals(jwt.getHeader().getKeyID(), "rsa-2");
+        assertEquals(jwt.getHeader().getAlgorithm(), JWSAlgorithm.RS256);
+
+        // an invalid key leaves the current signing key in place
+
+        PrivateKey invalidKey = Mockito.mock(PrivateKey.class);
+        Mockito.when(invalidKey.getAlgorithm()).thenReturn("DSA");
+        assertThrows(IllegalArgumentException.class, () -> provider.setPrivateKey(invalidKey, "dsa-3", "RS256"));
+        jwt = SignedJWT.parse(provider.getInstanceRegisterToken(confirmation).getAttestationData());
+        assertEquals(jwt.getHeader().getKeyID(), "rsa-2");
+
+        provider.close();
+    }
+
+    @Test
     public void testValidateRegisterTokenWithoutJWTProcessor() {
 
         InstanceZTSProvider provider = new InstanceZTSProvider();

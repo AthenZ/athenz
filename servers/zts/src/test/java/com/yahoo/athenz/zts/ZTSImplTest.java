@@ -51,6 +51,7 @@ import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigBoolean;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigCsv;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigInteger;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigLong;
+import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigString;
 import com.yahoo.athenz.common.server.workload.WorkloadRecord;
 import com.yahoo.athenz.common.utils.SignUtils;
 import com.yahoo.athenz.instance.provider.InstanceConfirmation;
@@ -74,6 +75,7 @@ import com.yahoo.athenz.zts.external.gcp.GcpTokenProvider;
 import com.yahoo.athenz.zts.external.gcp.GcpTokenProviderTest;
 import com.yahoo.athenz.zts.status.MockStatusCheckerNoException;
 import com.yahoo.athenz.zts.status.MockStatusCheckerThrowException;
+import com.yahoo.athenz.zts.signing.ServerSigningKeys;
 import com.yahoo.athenz.zts.store.CloudStore;
 import com.yahoo.athenz.zts.store.DataStore;
 import com.yahoo.athenz.zts.store.MockCloudStore;
@@ -2443,10 +2445,10 @@ public class ZTSImplTest {
 
     @Test
     public void testGetSigningPublicKey() {
-        assertNull(ZTSImpl.getSigningPublicKey(null));
-        assertNull(ZTSImpl.getSigningPublicKey(new ServerPrivateKey(privateKey, null)));
+        assertNull(ServerSigningKeys.publicKey(null));
+        assertNull(ServerSigningKeys.publicKey(new ServerPrivateKey(privateKey, null)));
 
-        com.yahoo.athenz.zms.PublicKeyEntry publicKey = ZTSImpl.getSigningPublicKey(
+        com.yahoo.athenz.zms.PublicKeyEntry publicKey = ServerSigningKeys.publicKey(
                 new ServerPrivateKey(privateKey, "k1"));
         assertNotNull(publicKey);
         assertEquals(publicKey.getId(), "k1");
@@ -2455,7 +2457,178 @@ public class ZTSImplTest {
 
         java.security.PrivateKey unsupportedKey = Mockito.mock(java.security.PrivateKey.class);
         Mockito.when(unsupportedKey.getAlgorithm()).thenReturn("RSA");
-        assertNull(ZTSImpl.getSigningPublicKey(new ServerPrivateKey(unsupportedKey, "k2")));
+        assertNull(ServerSigningKeys.publicKey(new ServerPrivateKey(unsupportedKey, "k2")));
+    }
+
+    private static ServerPrivateKey generateEcSigningKey(final String keyId) throws Exception {
+        return new ServerPrivateKey(Crypto.generateECPrivateKey("prime256v1"), keyId);
+    }
+
+    private void loadSysAuthZtsKeys(DataStore store, ServerPrivateKey... keys) {
+        SignedDomain providerDomain = ZTSTestUtils.signedAuthorizedProviderDomain(privateKey);
+        store.processSignedDomain(providerDomain, false);
+        DomainData sysAuthDomain = providerDomain.getDomain();
+        sysAuthDomain.setServices(Stream.of(createServices("sys.auth", "zts"), createServices("sys.auth", "zms"))
+                .flatMap(List::stream).collect(Collectors.toList()));
+        ServiceIdentity ztsSrv = sysAuthDomain.getServices().stream()
+                .filter(s -> s.getName().equals("sys.auth.zts")).findFirst().get();
+        for (ServerPrivateKey key : keys) {
+            ztsSrv.getPublicKeys().add(ServerSigningKeys.publicKey(key));
+        }
+        store.processDomainData(sysAuthDomain);
+    }
+
+    @Test
+    public void testSigningKeyRotatorDefaultJwkSource() {
+
+        // default jwk source: no rotator even when key ids are configured
+
+        assertNull(zts.signingKeyRotator);
+        System.setProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID, "ec-1");
+        try {
+            zts.loadSigningKeyRotator();
+            assertNull(zts.signingKeyRotator);
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID);
+        }
+        System.setProperty(ZTSConsts.ZTS_PROP_SIGNING_RSA_KEY_ID, "rsa-1");
+        try {
+            zts.loadSigningKeyRotator();
+            assertNull(zts.signingKeyRotator);
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_SIGNING_RSA_KEY_ID);
+        }
+        zts.startSigningKeyRotator();
+        assertNull(zts.signingKeyRotator);
+    }
+
+    @Test
+    public void testSigningKeyRotatorActivatesConfiguredKey() throws Exception {
+
+        DataStore sysAuthStore = createSysAuthJwkDataStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
+        assertNotNull(ztsImpl.signingKeyRotator);
+        ztsImpl.signingKeyRotator.close();
+
+        ServerPrivateKey ecStartup = generateEcSigningKey("ec-0");
+        ServerPrivateKey ecNew = generateEcSigningKey("ec-1");
+        ztsImpl.signingKeys = new ServerSigningKeys(null, ecStartup, null);
+        ztsImpl.privateKeyStore = new PrivateKeyStore() {
+            @Override
+            public ServerPrivateKey getPrivateKey(String service, String serverHostName, String serverRegion,
+                    String algorithm, String keyId) {
+                return ZTSConsts.ZTS_SERVICE.equals(service) && ZTSConsts.EC.equals(algorithm)
+                        && "ec-1".equals(keyId) ? ecNew : null;
+            }
+        };
+        loadSysAuthZtsKeys(sysAuthStore, ecStartup, ecNew);
+
+        OpenIDConfig previousOpenIDConfig = ztsImpl.openIDConfig;
+        OAuthConfig previousOAuthConfig = ztsImpl.oauthConfig;
+        List<String> previousAlgValues = previousOpenIDConfig.getId_token_signing_alg_values_supported();
+
+        System.setProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID, "ec-1");
+        try {
+            ztsImpl.loadSigningKeyRotator();
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID);
+        }
+        ztsImpl.signingKeyRotator.close();
+
+        assertSame(ztsImpl.getSigningKeys().ecKey(), ecNew);
+        assertSame(ztsImpl.getServerPrivateKey(ZTSConsts.EC), ecNew);
+        assertSame(ztsImpl.getSignPrivateKey("ec"), ecNew);
+        assertEquals(ztsImpl.getSigningPublicKeys().stream().map(com.yahoo.athenz.zms.PublicKeyEntry::getId)
+                .collect(Collectors.toList()), List.of("ec-1"));
+        assertTrue(sysAuthStore.getZtsJWKList(Boolean.FALSE).getKeys().stream()
+                .anyMatch(jwk -> "ec-1".equals(jwk.getKid())));
+        assertEquals(ztsImpl.openIDConfig.getId_token_signing_alg_values_supported(), List.of("ES256"));
+        assertEquals(ztsImpl.oidcPortConfig.getId_token_signing_alg_values_supported(), List.of("ES256"));
+        assertEquals(ztsImpl.oauthConfig.getToken_endpoint_auth_signing_alg_values_supported(), List.of("ES256"));
+
+        // published metadata objects are replaced, never modified
+
+        assertNotSame(ztsImpl.openIDConfig, previousOpenIDConfig);
+        assertNotSame(ztsImpl.oauthConfig, previousOAuthConfig);
+        assertSame(previousOpenIDConfig.getId_token_signing_alg_values_supported(), previousAlgValues);
+    }
+
+    @Test
+    public void testLockedValue() {
+        assertEquals(ZTSImpl.lockedValue(new DynamicConfigString("ec-1")).get(), "ec-1");
+        assertNull(ZTSImpl.lockedValue(new DynamicConfigString((String) null)).get());
+    }
+
+    @Test
+    public void testGetSigningKeyCheckIntervalSecs() {
+        assertEquals(ZTSImpl.getSigningKeyCheckIntervalSecs(null), 60);
+        assertEquals(ZTSImpl.getSigningKeyCheckIntervalSecs("30"), 30);
+        assertEquals(ZTSImpl.getSigningKeyCheckIntervalSecs(" 45 "), 45);
+        assertEquals(ZTSImpl.getSigningKeyCheckIntervalSecs("0"), 60);
+        assertEquals(ZTSImpl.getSigningKeyCheckIntervalSecs("-5"), 60);
+        assertEquals(ZTSImpl.getSigningKeyCheckIntervalSecs("60s"), 60);
+    }
+
+    @Test
+    public void testActivateSigningKeysRejectedByProvider() throws Exception {
+
+        DataStore sysAuthStore = createSysAuthJwkDataStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
+        ztsImpl.signingKeyRotator.close();
+
+        ServerPrivateKey ecStartup = generateEcSigningKey("ec-0");
+        ztsImpl.signingKeys = new ServerSigningKeys(null, ecStartup, null);
+        ztsImpl.instanceProviderManager = new InstanceProviderManager(sysAuthStore, null, null, ecStartup,
+                null, null, null);
+        ztsImpl.instanceProviderManager.getClassProvider("com.yahoo.athenz.zts.KeyRecordingInstanceProvider",
+                "sys.auth.zts", null, new HostnameResolver(){}, null);
+        List<String> algValues = ztsImpl.openIDConfig.getId_token_signing_alg_values_supported();
+
+        // nothing changes when the provider manager rejects the new key
+
+        ServerSigningKeys rejectedKeys = new ServerSigningKeys(null,
+                generateEcSigningKey(KeyRecordingInstanceProvider.REJECTED_KEY_ID), null);
+        assertThrows(IllegalArgumentException.class, () -> ztsImpl.activateSigningKeys(rejectedKeys));
+        assertSame(ztsImpl.getServerPrivateKey(ZTSConsts.EC), ecStartup);
+        assertSame(ztsImpl.openIDConfig.getId_token_signing_alg_values_supported(), algValues);
+    }
+
+    @Test
+    public void testSigningKeyRotatorRefusesRetiredStartupKey() throws Exception {
+
+        DataStore sysAuthStore = createSysAuthJwkDataStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
+        ztsImpl.signingKeyRotator.close();
+
+        // the configured key can't be loaded and the startup key was retired from sys.auth.zts
+
+        ServerPrivateKey ecStartup = generateEcSigningKey("ec-0");
+        ztsImpl.signingKeys = new ServerSigningKeys(null, ecStartup, null);
+        ztsImpl.privateKeyStore = new PrivateKeyStore() {
+        };
+        loadSysAuthZtsKeys(sysAuthStore, generateEcSigningKey("ec-1"));
+
+        System.setProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID, "ec-1");
+        try {
+            assertThrows(IllegalStateException.class, ztsImpl::loadSigningKeyRotator);
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_SIGNING_EC_KEY_ID);
+        }
+        assertSame(ztsImpl.getServerPrivateKey(ZTSConsts.EC), ecStartup);
+    }
+
+    @Test
+    public void testActivateSigningKeysBeforeConsumersCreated() throws Exception {
+
+        DataStore sysAuthStore = createSysAuthJwkDataStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, sysAuthStore);
+        ztsImpl.signingKeyRotator.close();
+
+        ztsImpl.instanceProviderManager = null;
+        ztsImpl.openIDConfig = null;
+        ServerPrivateKey ecKey = generateEcSigningKey("ec-1");
+        ztsImpl.activateSigningKeys(new ServerSigningKeys(null, ecKey, null));
+        assertSame(ztsImpl.getServerPrivateKey(ZTSConsts.EC), ecKey);
     }
 
     private DataStore createSysAuthJwkDataStore() {
@@ -12037,9 +12210,7 @@ public class ZTSImplTest {
     @Test
     public void testLoadServerPrivateKey() {
 
-        zts.privateOrigKey = null;
-        zts.privateECKey = null;
-        zts.privateRSAKey = null;
+        zts.signingKeys = new ServerSigningKeys(null, null, null);
 
         // first we try with ec private key only
 
@@ -12048,13 +12219,13 @@ public class ZTSImplTest {
         System.clearProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY);
 
         zts.loadServicePrivateKey();
-        assertNotNull(zts.privateECKey);
-        assertNull(zts.privateRSAKey);
-        assertNull(zts.privateOrigKey);
+        assertNotNull(zts.signingKeys.ecKey());
+        assertNull(zts.signingKeys.rsaKey());
+        assertNull(zts.signingKeys.origKey());
 
-        assertEquals(zts.privateECKey, zts.getServerPrivateKey("EC"));
-        assertEquals(zts.privateECKey, zts.getServerPrivateKey("RSA"));
-        assertEquals(zts.privateECKey, zts.getServerPrivateKey("UNKNOWN"));
+        assertEquals(zts.signingKeys.ecKey(), zts.getServerPrivateKey("EC"));
+        assertEquals(zts.signingKeys.ecKey(), zts.getServerPrivateKey("RSA"));
+        assertEquals(zts.signingKeys.ecKey(), zts.getServerPrivateKey("UNKNOWN"));
 
         List<String> algValues = zts.getSupportedSigningAlgValues();
         assertEquals(algValues.size(), 1);
@@ -12067,13 +12238,13 @@ public class ZTSImplTest {
         System.clearProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY);
 
         zts.loadServicePrivateKey();
-        assertNotNull(zts.privateRSAKey);
-        assertNull(zts.privateECKey);
-        assertNull(zts.privateOrigKey);
+        assertNotNull(zts.signingKeys.rsaKey());
+        assertNull(zts.signingKeys.ecKey());
+        assertNull(zts.signingKeys.origKey());
 
-        assertEquals(zts.privateRSAKey, zts.getServerPrivateKey("EC"));
-        assertEquals(zts.privateRSAKey, zts.getServerPrivateKey("RSA"));
-        assertEquals(zts.privateRSAKey, zts.getServerPrivateKey("UNKNOWN"));
+        assertEquals(zts.signingKeys.rsaKey(), zts.getServerPrivateKey("EC"));
+        assertEquals(zts.signingKeys.rsaKey(), zts.getServerPrivateKey("RSA"));
+        assertEquals(zts.signingKeys.rsaKey(), zts.getServerPrivateKey("UNKNOWN"));
 
         algValues = zts.getSupportedSigningAlgValues();
         assertEquals(algValues.size(), 1);
@@ -12086,13 +12257,13 @@ public class ZTSImplTest {
         System.clearProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY);
 
         zts.loadServicePrivateKey();
-        assertNotNull(zts.privateRSAKey);
-        assertNotNull(zts.privateECKey);
-        assertNull(zts.privateOrigKey);
+        assertNotNull(zts.signingKeys.rsaKey());
+        assertNotNull(zts.signingKeys.ecKey());
+        assertNull(zts.signingKeys.origKey());
 
-        assertEquals(zts.privateECKey, zts.getServerPrivateKey("EC"));
-        assertEquals(zts.privateRSAKey, zts.getServerPrivateKey("RSA"));
-        assertEquals(zts.privateECKey, zts.getServerPrivateKey("UNKNOWN"));
+        assertEquals(zts.signingKeys.ecKey(), zts.getServerPrivateKey("EC"));
+        assertEquals(zts.signingKeys.rsaKey(), zts.getServerPrivateKey("RSA"));
+        assertEquals(zts.signingKeys.ecKey(), zts.getServerPrivateKey("UNKNOWN"));
 
         algValues = zts.getSupportedSigningAlgValues();
         assertEquals(algValues.size(), 2);
@@ -12106,13 +12277,13 @@ public class ZTSImplTest {
         System.clearProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_RSA_KEY);
 
         zts.loadServicePrivateKey();
-        assertNotNull(zts.privateOrigKey);
-        assertNull(zts.privateECKey);
-        assertNull(zts.privateRSAKey);
+        assertNotNull(zts.signingKeys.origKey());
+        assertNull(zts.signingKeys.ecKey());
+        assertNull(zts.signingKeys.rsaKey());
 
-        assertEquals(zts.privateOrigKey, zts.getServerPrivateKey("EC"));
-        assertEquals(zts.privateOrigKey, zts.getServerPrivateKey("RSA"));
-        assertEquals(zts.privateOrigKey, zts.getServerPrivateKey("UNKNOWN"));
+        assertEquals(zts.signingKeys.origKey(), zts.getServerPrivateKey("EC"));
+        assertEquals(zts.signingKeys.origKey(), zts.getServerPrivateKey("RSA"));
+        assertEquals(zts.signingKeys.origKey(), zts.getServerPrivateKey("UNKNOWN"));
     }
 
     @Test
@@ -13542,8 +13713,7 @@ public class ZTSImplTest {
         signedPolicyRequest.setPolicyVersions(Collections.emptyMap());
 
         // set the private key to null resulting in an exception
-        ztsImpl.privateECKey = null;
-        ztsImpl.privateOrigKey = null;
+        ztsImpl.signingKeys = new ServerSigningKeys(ztsImpl.signingKeys.rsaKey(), null, null);
         Response response = ztsImpl.postSignedPolicyRequest(context, "coretech", signedPolicyRequest, null);
         assertNull(response.getEntity());
         assertEquals(response.getStatus(), 500);
@@ -13645,10 +13815,12 @@ public class ZTSImplTest {
         try {
             ServerPrivateKey signingKey = new ServerPrivateKey(keyPair.getPrivate(), "key-1");
             if ("EC".equals(keyType)) {
-                ztsImpl.privateECKey = signingKey;
+                ztsImpl.signingKeys = new ServerSigningKeys(ztsImpl.signingKeys.rsaKey(), signingKey,
+                        ztsImpl.signingKeys.origKey());
                 ztsImpl.keyAlgoForJsonWebObjects = ZTSConsts.EC;
             } else {
-                ztsImpl.privateRSAKey = signingKey;
+                ztsImpl.signingKeys = new ServerSigningKeys(signingKey, ztsImpl.signingKeys.ecKey(),
+                        ztsImpl.signingKeys.origKey());
                 ztsImpl.keyAlgoForJsonWebObjects = ZTSConsts.RSA;
             }
         } finally {
@@ -14903,9 +15075,9 @@ public class ZTSImplTest {
 
         // by default, we specify the original key and not rsa/ec keys
 
-        assertEquals(zts.privateOrigKey, zts.getSignPrivateKey(null));
-        assertEquals(zts.privateOrigKey, zts.getSignPrivateKey(""));
-        assertEquals(zts.privateOrigKey, zts.getSignPrivateKey("unknown"));
+        assertEquals(zts.signingKeys.origKey(), zts.getSignPrivateKey(null));
+        assertEquals(zts.signingKeys.origKey(), zts.getSignPrivateKey(""));
+        assertEquals(zts.signingKeys.origKey(), zts.getSignPrivateKey("unknown"));
 
         List<String> algValues = zts.getSupportedSigningAlgValues();
         assertEquals(algValues.size(), 1);
@@ -14924,11 +15096,11 @@ public class ZTSImplTest {
         assertTrue(algValues.contains("RS256"));
         assertTrue(algValues.contains("ES256"));
 
-        assertEquals(zts.privateECKey, zts.getSignPrivateKey("EC"));
-        assertEquals(zts.privateECKey, zts.getSignPrivateKey("ec"));
+        assertEquals(zts.signingKeys.ecKey(), zts.getSignPrivateKey("EC"));
+        assertEquals(zts.signingKeys.ecKey(), zts.getSignPrivateKey("ec"));
 
-        assertEquals(zts.privateRSAKey, zts.getSignPrivateKey("RSA"));
-        assertEquals(zts.privateRSAKey, zts.getSignPrivateKey("rsa"));
+        assertEquals(zts.signingKeys.rsaKey(), zts.getSignPrivateKey("RSA"));
+        assertEquals(zts.signingKeys.rsaKey(), zts.getSignPrivateKey("rsa"));
 
         // now back to our regular key setup - we only have a single key
         // so we have a match always
@@ -14939,10 +15111,10 @@ public class ZTSImplTest {
 
         zts.loadServicePrivateKey();
 
-        assertEquals(zts.privateOrigKey, zts.getSignPrivateKey("RSA"));
-        assertEquals(zts.privateOrigKey, zts.getSignPrivateKey("rsa"));
-        assertEquals(zts.privateOrigKey, zts.getSignPrivateKey("EC"));
-        assertEquals(zts.privateOrigKey, zts.getSignPrivateKey("ec"));
+        assertEquals(zts.signingKeys.origKey(), zts.getSignPrivateKey("RSA"));
+        assertEquals(zts.signingKeys.origKey(), zts.getSignPrivateKey("rsa"));
+        assertEquals(zts.signingKeys.origKey(), zts.getSignPrivateKey("EC"));
+        assertEquals(zts.signingKeys.origKey(), zts.getSignPrivateKey("ec"));
     }
 
     @Test
@@ -15214,21 +15386,21 @@ public class ZTSImplTest {
         ServerPrivateKey serverPrivateKey;
         switch (keyType) {
             case ZTSConsts.RSA:
-                serverPrivateKey = ztsImpl.privateRSAKey;
+                serverPrivateKey = ztsImpl.signingKeys.rsaKey();
                 if (serverPrivateKey == null) {
-                    serverPrivateKey = ztsImpl.privateECKey;
+                    serverPrivateKey = ztsImpl.signingKeys.ecKey();
                 }
                 break;
             case ZTSConsts.EC:
             default:
-                serverPrivateKey = ztsImpl.privateECKey;
+                serverPrivateKey = ztsImpl.signingKeys.ecKey();
                 if (serverPrivateKey == null) {
-                    serverPrivateKey = ztsImpl.privateRSAKey;
+                    serverPrivateKey = ztsImpl.signingKeys.rsaKey();
                 }
                 break;
         }
         if (serverPrivateKey == null) {
-            serverPrivateKey = ztsImpl.privateOrigKey;
+            serverPrivateKey = ztsImpl.signingKeys.origKey();
         }
         return serverPrivateKey;
     }

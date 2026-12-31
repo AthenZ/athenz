@@ -34,6 +34,7 @@ import com.yahoo.athenz.common.server.pdp.authzen.Subject;
 import com.yahoo.athenz.common.server.util.ResourceUtils;
 import com.yahoo.athenz.common.server.util.ServletRequestUtil;
 import com.yahoo.athenz.zts.cache.DataCache;
+import com.yahoo.athenz.zts.signing.ServerSigningKeys;
 import com.yahoo.athenz.zts.store.DataStore;
 import com.yahoo.athenz.zts.token.IssuerResolver;
 import com.yahoo.athenz.zts.token.ProviderConfigManager;
@@ -65,6 +66,7 @@ import java.io.Closeable;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * Routes OAuth2 token requests through the external PDP. The PDP-path flows
@@ -161,9 +163,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
         final SpiffeUriManager spiffeUriManager;
         final TokenIssuanceConfig tokenIssuanceConfig;
         final String keyAlgoForJsonWebObjects;
-        final ServerPrivateKey privateRSAKey;
-        final ServerPrivateKey privateECKey;
-        final ServerPrivateKey privateOrigKey;
+        final Supplier<ServerSigningKeys> signingKeys;
         final LegacyTokenFlow legacyFlow;
 
         private Services(final Builder builder) {
@@ -178,9 +178,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
             spiffeUriManager = builder.spiffeUriManager;
             tokenIssuanceConfig = builder.tokenIssuanceConfig;
             keyAlgoForJsonWebObjects = builder.keyAlgoForJsonWebObjects;
-            privateRSAKey = builder.privateRSAKey;
-            privateECKey = builder.privateECKey;
-            privateOrigKey = builder.privateOrigKey;
+            signingKeys = builder.signingKeys;
             legacyFlow = builder.legacyFlow;
         }
 
@@ -196,9 +194,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
             private SpiffeUriManager spiffeUriManager;
             private TokenIssuanceConfig tokenIssuanceConfig;
             private String keyAlgoForJsonWebObjects;
-            private ServerPrivateKey privateRSAKey;
-            private ServerPrivateKey privateECKey;
-            private ServerPrivateKey privateOrigKey;
+            private Supplier<ServerSigningKeys> signingKeys;
             private LegacyTokenFlow legacyFlow;
 
             Builder privateKeyStore(final PrivateKeyStore value) {
@@ -251,12 +247,9 @@ public class ExternalPdpTokenProcessor implements Closeable {
                 return this;
             }
 
-            Builder signingKeys(final String keyAlgo, final ServerPrivateKey rsaKey, final ServerPrivateKey ecKey,
-                    final ServerPrivateKey origKey) {
+            Builder signingKeys(final String keyAlgo, final Supplier<ServerSigningKeys> keys) {
                 keyAlgoForJsonWebObjects = keyAlgo;
-                privateRSAKey = rsaKey;
-                privateECKey = ecKey;
-                privateOrigKey = origKey;
+                signingKeys = keys;
                 return this;
             }
 
@@ -403,8 +396,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
     }
 
     ServerPrivateKey getSignPrivateKey(final String keyType) {
-        return TokenIssuancePolicy.getSignPrivateKey(keyType, services.keyAlgoForJsonWebObjects,
-                services.privateRSAKey, services.privateECKey, services.privateOrigKey);
+        return services.signingKeys.get().getSignPrivateKey(keyType, services.keyAlgoForJsonWebObjects);
     }
 
     /**

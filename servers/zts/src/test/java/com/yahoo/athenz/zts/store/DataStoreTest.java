@@ -40,6 +40,8 @@ import java.security.spec.ECGenParameterSpec;
 import java.util.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.cache.Cache;
+import com.google.common.cache.ForwardingCache;
 import com.google.common.primitives.Bytes;
 import com.yahoo.athenz.auth.Principal;
 import com.yahoo.athenz.auth.ServerPrivateKey;
@@ -6442,6 +6444,104 @@ public class DataStoreTest {
 
         store.deleteDomainFromCache("sys.auth");
         assertSame(store.getZtsJWKList(Boolean.FALSE), jwkList);
+    }
+
+    /**
+     * Data store whose cache returns the cached sys.auth domain for one read while a
+     * newer sys.auth domain is added concurrently, as domain sync could do.
+     */
+    static final class RacingSysAuthDataStore extends DataStore {
+
+        private final Cache<String, DataCache> racingCache;
+        private DataCache newerSysAuth;
+        private Thread syncThread;
+
+        RacingSysAuthDataStore(ChangeLogStore clogStore, Metric metric) {
+            super(clogStore, null, metric);
+            final Cache<String, DataCache> cache = super.getCacheStore();
+            racingCache = new ForwardingCache.SimpleForwardingCache<>(cache) {
+                @Override
+                public DataCache getIfPresent(Object key) {
+                    final DataCache cached = super.getIfPresent(key);
+                    if (newerSysAuth != null && "sys.auth".equals(key)) {
+                        final DataCache newer = newerSysAuth;
+                        newerSysAuth = null;
+                        syncThread = new Thread(() -> addDomainToCache("sys.auth", newer));
+                        syncThread.start();
+                        awaitBlockedOrDone(syncThread);
+                    }
+                    return cached;
+                }
+            };
+        }
+
+        @Override
+        public Cache<String, DataCache> getCacheStore() {
+            return racingCache == null ? super.getCacheStore() : racingCache;
+        }
+
+        private static void awaitBlockedOrDone(Thread thread) {
+            final long deadline = System.currentTimeMillis() + 10000;
+            while (thread.getState() != Thread.State.BLOCKED && thread.getState() != Thread.State.TERMINATED
+                    && System.currentTimeMillis() < deadline) {
+                Thread.onSpinWait();
+            }
+        }
+    }
+
+    @Test
+    public void testZtsSigningPublicKeysRebuildDoesNotOverwriteNewerDomain() throws Exception {
+        System.setProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE, ZTSConsts.ZTS_JWK_SOURCE_SYS_AUTH);
+        RacingSysAuthDataStore store;
+        try {
+            store = new RacingSysAuthDataStore(new MockZMSFileChangeLogStore(ZTS_DATA_STORE_PATH, pkey, "0"),
+                    ztsMetric);
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_JWK_SOURCE);
+        }
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts", keyEntry("k1", ZTS_Y64_CERT1)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1"));
+
+        // a newer sys.auth domain (k1 retired, k2 added) arrives while the signing keys
+        // are being set; the newer keys must win regardless of which rebuild runs first
+
+        store.newerSysAuth = createZtsServiceCache("sys.auth.zts", keyEntry("k2", ZTS_Y64_CERT2));
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+        store.syncThread.join(10000);
+
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k2", "s0"));
+        assertEquals(kids(store.getZtsJWKList(Boolean.TRUE)), Set.of("k2", "s0"));
+    }
+
+    @Test
+    public void testIsZtsPublicKeyPublished() {
+        DataStore store = createSysAuthJwkStore();
+
+        // no sys.auth domain loaded yet
+
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("k1", ZTS_Y64_CERT1)));
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                keyEntry("k1", ZTS_Y64_CERT1), keyEntry("k2", ZTS_Y64_CERT2)));
+        assertTrue(store.isZtsPublicKeyPublished(keyEntry("k1", ZTS_Y64_CERT1)));
+        assertTrue(store.isZtsPublicKeyPublished(keyEntry("k2", ZTS_Y64_CERT2)));
+
+        // same id with a different key, same key with a different id, unknown id
+
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("k1", ZTS_Y64_CERT2)));
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("k3", ZTS_Y64_CERT1)));
+
+        // signing keys merged into the jwk lists don't count as published
+
+        store.setZtsSigningPublicKeys(List.of(keyEntry("s0", ZTS_Y64_CERT0)));
+        assertEquals(kids(store.getZtsJWKList(Boolean.FALSE)), Set.of("k1", "k2", "s0"));
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("s0", ZTS_Y64_CERT0)));
+
+        // zts service without public keys
+
+        store.addDomainToCache("sys.auth", createZtsServiceCache("sys.auth.zts",
+                (com.yahoo.athenz.zms.PublicKeyEntry[]) null));
+        assertFalse(store.isZtsPublicKeyPublished(keyEntry("k1", ZTS_Y64_CERT1)));
     }
 
     @Test

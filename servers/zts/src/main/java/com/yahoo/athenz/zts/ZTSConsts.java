@@ -256,6 +256,9 @@ public final class ZTSConsts {
     public static final String ZTS_PROP_JWK_SOURCE                 = "athenz.zts.jwk_source";
     public static final String ZTS_JWK_SOURCE_ATHENZ_CONF          = "athenz_conf";
     public static final String ZTS_JWK_SOURCE_SYS_AUTH             = "sys_auth";
+    public static final String ZTS_PROP_SIGNING_EC_KEY_ID          = "athenz.zts.signing_ec_key_id";
+    public static final String ZTS_PROP_SIGNING_RSA_KEY_ID         = "athenz.zts.signing_rsa_key_id";
+    public static final String ZTS_PROP_SIGNING_KEY_CHECK_INTERVAL = "athenz.zts.signing_key_check_interval_secs";
     public static final String ZTS_JSON_PARSER_ERROR_RESPONSE = "{\"code\":400,\"message\":\"Invalid Object: checkout https://github.com/AthenZ/athenz/tree/master/core/zts/src/main/rdl for object defintions\"}";
 
     public static final String ZTS_PROP_STATUS_CHECKER_FACTORY_CLASS = "athenz.zts.status_checker_factory_class";

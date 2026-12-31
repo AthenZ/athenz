@@ -675,13 +675,18 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
         }
         synchronized (ztsJwkMutex) {
             ztsSigningPublicKeys = publicKeys == null ? Collections.emptyList() : List.copyOf(publicKeys);
-        }
-        if (!ztsJwkFromSysAuth) {
-            return;
-        }
-        final DataCache sysAuthCache = getCacheStore().getIfPresent(ATHENZ_SYS_DOMAIN);
-        if (sysAuthCache != null) {
-            updateZtsJwkFromSysAuth(sysAuthCache.getDomainData(), true);
+            if (!ztsJwkFromSysAuth) {
+                return;
+            }
+
+            // read the cached domain under the lock: addDomainToCache stores a new domain
+            // before rebuilding under this lock, so this forced rebuild can never be
+            // applied after, and overwrite, the rebuild from a newer domain
+
+            final DataCache sysAuthCache = getCacheStore().getIfPresent(ATHENZ_SYS_DOMAIN);
+            if (sysAuthCache != null) {
+                updateZtsJwkFromSysAuth(sysAuthCache.getDomainData(), true);
+            }
         }
     }
 
@@ -783,14 +788,34 @@ public class DataStore implements DataCacheProvider, RolesProvider, PubKeysProvi
         return true;
     }
 
-    void updateZtsJwkFromSysAuth(final DomainData domainData, boolean force) {
-
+    static List<PublicKeyEntry> getSysAuthZtsPublicKeys(final DomainData domainData) {
         final ServiceIdentity ztsService = domainData.getServices() == null ? null :
                 domainData.getServices().stream()
                         .filter(service -> ZTS_SYS_AUTH_SERVICE.equalsIgnoreCase(service.getName()))
                         .findFirst().orElse(null);
-        final List<PublicKeyEntry> publicKeys = ztsService == null || ztsService.getPublicKeys() == null ?
+        return ztsService == null || ztsService.getPublicKeys() == null ?
                 Collections.emptyList() : ztsService.getPublicKeys();
+    }
+
+    /**
+     * Indicates whether the cached sys.auth.zts service publishes the given public key
+     * under the same key id.
+     * @param publicKey public key entry with ybase64 encoded PEM key
+     * @return true if sys.auth.zts has an entry with the same id and the same key
+     */
+    public boolean isZtsPublicKeyPublished(final PublicKeyEntry publicKey) {
+        final DataCache sysAuthCache = getCacheStore().getIfPresent(ATHENZ_SYS_DOMAIN);
+        if (sysAuthCache == null) {
+            return false;
+        }
+        return getSysAuthZtsPublicKeys(sysAuthCache.getDomainData()).stream()
+                .anyMatch(published -> Objects.equals(published.getId(), publicKey.getId())
+                        && isSamePublicKey(published, publicKey));
+    }
+
+    void updateZtsJwkFromSysAuth(final DomainData domainData, boolean force) {
+
+        final List<PublicKeyEntry> publicKeys = getSysAuthZtsPublicKeys(domainData);
 
         final Map<String, String> keyMap = new HashMap<>();
         for (PublicKeyEntry publicKey : publicKeys) {

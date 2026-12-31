@@ -1,7 +1,7 @@
 # ZTS: Signing Key Rotation - Design Document
 
 **Date:** December 2026
-**Status:** PR 1 implemented (this document is merged with it); PR 2 planned
+**Status:** PR 1 and PR 2 implemented
 **Components:** ZTS Server (`ZTSImpl`, `store/DataStore`), `InstanceZTSProvider`, change log stores
 
 Line numbers refer to `master` at `39e970a3e` (Athenz v1.12.54). PR 1 code is referenced by
@@ -20,11 +20,11 @@ on every ZTS host.
 Goal: allow periodic (e.g. daily) rotation of ZTS signing keys with no restart, as an
 opt-in feature. The work is split into two PRs:
 
-| | PR 1 (this PR) | PR 2 (planned) |
+| | PR 1 | PR 2 |
 |---|---|---|
 | Scope | **Publish** ZTS public keys from `sys.auth.zts` in ZMS | **Sign** with private keys that can change at runtime |
 | Result | Publishing/retiring a public key is a ZMS-only operation | ZTS picks up a new private key without restart |
-| Opt-in | `athenz.zts.jwk_source=sys_auth` | dynamic signing key id config (names TBD) |
+| Opt-in | `athenz.zts.jwk_source=sys_auth` | `athenz.zts.signing_ec_key_id` / `signing_rsa_key_id` (requires `sys_auth`) |
 
 **Backward compatibility is a hard requirement for both PRs:** a deployment that does not
 opt in must see no behavior change.
@@ -93,7 +93,7 @@ For a deployment that opts in to rotation for everything ZTS signs:
 | ntokens ZTS → ZMS (`ZMSFileChangeLogStore`) | ZMS checks `sys.auth.zts` public keys | Only if the startup key stays published (§5.4) |
 | Role tokens, signed policies — Node.js ZPE | static `athenz.conf` `ztsPublicKeys`, read once (`clients/nodejs/zpe/src/PublicKeyStore.js:20`) | **No** — needs JWK-file support |
 | Custom `PublicKeyStore`, clients without SIA | static `athenz.conf` | **No** |
-| `InstanceZTSProvider` | to be verified in PR 2 | Unknown |
+| `InstanceZTSProvider` register tokens | `JwtsSigningKeyResolver` on the provider JWKS URI (refetch on unknown kid, at most once per 24h) | Yes, with the §2.3 JWKS lead time |
 | Domain data | signed by ZMS keys, checked against `athenz.conf` ZMS keys | Out of scope (ZMS key rotation) |
 | X.509 certificates | cert signer, not the ZTS server key | Out of scope |
 
@@ -224,7 +224,7 @@ and is retried once ZMS keys are fixed; null `sys.auth.zts` key list; `getSignin
 
 ---
 
-## 5. PR 2 — runtime private key rotation (planned)
+## 5. PR 2 — runtime private key rotation (implemented)
 
 ### 5.1 Prerequisite: signing-use inventory
 
@@ -298,6 +298,86 @@ About 65 upstream test references use the `protected` key fields directly.
   with a WARN and never published, and the §4.4 guard can't publish them either: ML-DSA needs
   JWK support before it can be a rotated signing key.
 
+### 5.3.1 Implementation
+
+- **Properties.** `athenz.zts.signing_ec_key_id`, `athenz.zts.signing_rsa_key_id`
+  (`DynamicConfigString` on `CONFIG_MANAGER`; blank or unset = startup key) and
+  `athenz.zts.signing_key_check_interval_secs` (static, default 60). Constants in `ZTSConsts`.
+- **Opt-in.** The rotator is created only with `athenz.zts.jwk_source=sys_auth`; in default mode
+  configured key ids are ignored with a WARN and no thread is started.
+- **Classes** (package `com.yahoo.athenz.zts.signing`):
+  - `ServerSigningKeys` — immutable {RSA, EC, orig} record; key selection delegates to
+    `TokenIssuancePolicy`; also derives public keys (`publicKey`, moved from
+    `ZTSImpl.getSigningPublicKey`) and the JWS algorithm list.
+  - `SigningKeyRotator` — runs the §5.3 activation check. Each algorithm is resolved
+    independently (one failing doesn't block the other); the new set is rejected if the EC and
+    RSA ids collide. A key loaded from the store is cached by id until it is activated, so a key
+    waiting for publication is not re-fetched on every check. Checks run on one daemon thread
+    (`scheduleWithFixedDelay`); exceptions are logged and the next check still runs.
+  - Metrics: `zts_signing_key_activated`, `zts_signing_key_activation_failed`,
+    `zts_signing_key_check_failed`.
+- **Only startup algorithms rotate.** A key id configured for an algorithm with no startup key, or
+  whose startup key has no id, is an activation failure; the orig (algorithm-less) key is never
+  rotated.
+- **Activation is all-or-nothing.** `ZTSImpl.activateSigningKeys` first hands the new key to the
+  instance provider manager (the only consumer that can reject it), then updates the `DataStore`
+  and `signingKeys`. The rotator records the new keys as active only after the listener
+  returns; if it throws, the failure is logged and counted and the same switch is retried on the
+  next check. `InstanceProviderManager.setServerPrivateKey` stores the key only after every
+  cached `sys.auth.zts` provider accepted it (providers already updated get the previous key
+  back if a later one rejects it), and matches that provider by exact name.
+- **Discovery metadata.** The OpenID and OAuth metadata objects are never modified once
+  published: `setupMetaConfigObjects` builds new ones (signing and DPoP algorithms) and swaps
+  the `volatile` references, on rotation and when DPoP is enabled at startup.
+- **Retired startup key.** After the startup check, `SigningKeyRotator.verifyStartupKeys` makes
+  ZTS fail to start (`IllegalStateException`) if, for an algorithm with a startup key, a key id
+  is configured, ZTS is still signing with the startup key (the configured key was not
+  activated, e.g. key store outage, or the configured id is the startup key's own id) and the
+  startup key is not published in `sys.auth.zts` with the same key. A replacement key that was
+  activated already passed the same check. Otherwise the §4.4 guard would put a retired, possibly
+  compromised, key back in that host's JWKS. With no key id configured the startup key is used
+  as before. Trade-off: a pod restarting during a key store or ZMS outage crash-loops instead of
+  serving; running pods are not affected.
+- **Check failures.** The periodic check catches `Throwable` (anything escaping would stop the
+  scheduler) and increments `zts_signing_key_check_failed`; alert on it and on
+  `zts_signing_key_activation_failed`.
+- **Concurrency.** The rotator reads each key id under its `DynamicConfigString`'s monitor, which
+  `DynamicConfig` holds when it writes its non-volatile value on a reload.
+  `DataStore.setZtsSigningPublicKeys` reads the cached `sys.auth` domain and rebuilds while
+  holding `ztsJwkMutex`; `addDomainToCache` stores a new domain before rebuilding under that lock,
+  so a rotation can't reapply an older domain over a newer one.
+- **Unusable candidates.** A key whose public key can't be extracted is dropped from the
+  rotator's cache, so a key repaired in the store under the same id is reloaded next check.
+- **Check interval.** A missing, non-numeric or non-positive
+  `athenz.zts.signing_key_check_interval_secs` falls back to 60 seconds with a WARN.
+- **Intentionally not handled by ZTS:**
+  - After a switch the previous key is no longer an always-published signing key (§4.4 guard).
+    Keeping it in `sys.auth.zts` for the longest token lifetime is the rotation process's job
+    (§2.2 step 6); pinning it in ZTS would also block a deliberate retirement.
+  - The change log store keeps the startup key (§5.4); it is the only consumer that captures a
+    key at startup.
+- **Revert.** Unsetting a key id, or setting it to the startup id, switches back to the startup
+  key (kept in memory) — this also requires the startup key to still be published.
+- **Store lookup.** `PrivateKeyStore.getPrivateKey(service, host, region, algorithm, keyId)`
+  default method returns `null`. The rotator rejects a key whose id differs from the requested
+  one or whose algorithm doesn't match the slot. No in-repo store implements it yet; the store
+  used for rotation must.
+- **`ZTSImpl`.** The `privateECKey`/`privateRSAKey`/`privateOrigKey` fields are replaced by one
+  `volatile ServerSigningKeys signingKeys`. `loadSigningKeyRotator()` runs right after the
+  `DataStore` is initialized (or injected) and does one synchronous check before any key
+  consumer is created; `startSigningKeyRotator()` starts the periodic check at the end of the
+  constructor. On each switch `activateSigningKeys` updates `signingKeys`, calls
+  `dataStore.setZtsSigningPublicKeys`, gives the new instance-provider key to
+  `InstanceProviderManager.setServerPrivateKey`, and recomputes the OpenID/OAuth signing
+  algorithm lists.
+- **`ExternalPdpTokenProcessor`** reads keys through a `Supplier<ServerSigningKeys>`.
+- **`InstanceProviderManager.setServerPrivateKey`** updates cached `sys.auth.zts` class providers;
+  a provider being created concurrently is re-keyed before it is cached.
+- **`InstanceZTSProvider`** holds key id, algorithm and signer in one immutable `SigningKey`
+  swapped atomically; a failed `setPrivateKey` leaves the previous key in place.
+- **`DataStore.isZtsPublicKeyPublished`** checks the cached `sys.auth.zts` keys only (not the JWK
+  lists, which also contain the merged signing keys).
+
 ### 5.4 Change log store
 
 - `ZMSFileChangeLogStore` signs 24h ntokens to ZMS with the key passed at startup
@@ -332,7 +412,7 @@ publishing the public key.
 
 1. Should the PR 1 rebuild also run on a timer? Domain updates are probably enough since
    `sys.auth` changes propagate via the normal sync.
-2. PR 2: dynamic config property names; check interval; at startup, start with the startup
-   keys and switch after `init()` (current plan) or trust the configured key id immediately?
+2. ~~PR 2: property names, check interval, startup behavior~~ — resolved in §5.3.1: start with
+   the startup keys and switch after `init()`.
 3. Should role-token/policy signing get its own key setting so JWT-only rotation is explicit in
    config?

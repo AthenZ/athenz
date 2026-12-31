@@ -29,6 +29,7 @@ import com.yahoo.athenz.zms.PolicyBundle;
 import com.yahoo.athenz.zms.PolicyBundleFile;
 import com.yahoo.athenz.zts.bundle.TarTestUtils;
 import com.yahoo.athenz.zts.cache.DataCache;
+import com.yahoo.athenz.zts.signing.ServerSigningKeys;
 import com.yahoo.athenz.zts.store.CloudStore;
 import com.yahoo.athenz.zts.store.DataStore;
 import com.yahoo.athenz.zts.store.MockZMSFileChangeLogStore;
@@ -123,8 +124,7 @@ public class ZTSImplPolicyBundleTest {
 
         // we use our own known keys so we can verify the signatures
 
-        zts.privateECKey = new ServerPrivateKey(ecKeyPair.getPrivate(), "ec-1");
-        zts.privateRSAKey = null;
+        zts.signingKeys = new ServerSigningKeys(null, new ServerPrivateKey(ecKeyPair.getPrivate(), "ec-1"), null);
         zts.keyAlgoForJsonWebObjects = ZTSConsts.EC;
         zts.policyBundleEnabled = new com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigBoolean(true);
         zts.policyBundleSigningEnabled = true;
@@ -286,7 +286,7 @@ public class ZTSImplPolicyBundleTest {
         Response response = zts.getPolicyBundle(ctx, "sports", "api", null);
         assertEquals(response.getStatus(), 200);
         assertEquals(response.getMediaType().toString(), "application/gzip");
-        assertEquals(eTag(response), zts.getPolicyBundleTag(bundle("api", "rego"), zts.privateECKey, null));
+        assertEquals(eTag(response), zts.getPolicyBundleTag(bundle("api", "rego"), zts.signingKeys.ecKey(), null));
 
         byte[] archive = (byte[]) response.getEntity();
         Map<String, byte[]> entries = TarTestUtils.readTar(TarTestUtils.gunzip(archive));
@@ -369,8 +369,7 @@ public class ZTSImplPolicyBundleTest {
 
     @Test
     public void testgetPolicyBundleRsa() throws Exception {
-        zts.privateECKey = null;
-        zts.privateRSAKey = new ServerPrivateKey(rsaKeyPair.getPrivate(), "rsa-1");
+        zts.signingKeys = new ServerSigningKeys(new ServerPrivateKey(rsaKeyPair.getPrivate(), "rsa-1"), null, null);
         zts.keyAlgoForJsonWebObjects = ZTSConsts.RSA;
         addDomain("sports", bundle("api", "rego"));
         Response response = zts.getPolicyBundle(createResourceContext(principal("sports", "svc")),

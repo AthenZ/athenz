@@ -17,9 +17,11 @@ package com.yahoo.athenz.zts;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.yahoo.athenz.auth.Authorizer;
@@ -50,11 +52,12 @@ public class InstanceProviderManager {
     private static final String ATHENZ_CLIENT_USER = "athenz.client";
 
     private final ConcurrentHashMap<String, InstanceProvider> providerMap;
+    private final Set<String> ztsProviderKeys = ConcurrentHashMap.newKeySet();
     private final DataStore dataStore;
     private final KeyStore keyStore;
     private final SSLContext athenzServerSSLContext;
     private final SSLContext athenzClientSSLContext;
-    private final ServerPrivateKey serverPrivateKey;
+    private volatile ServerPrivateKey serverPrivateKey;
     private final InstanceExternalCredentialsProvider.Issuer credentialsIssuer;
     private final Authorizer authorizer;
     List<String> providerEndpoints = Collections.emptyList();
@@ -191,8 +194,9 @@ public class InstanceProviderManager {
         provider.setAuthorizer(authorizer);
         provider.setPubKeysProvider(dataStore);
         provider.setPrivateKeyStore(privateKeyStore);
+        final ServerPrivateKey providerPrivateKey = serverPrivateKey;
         if (ZTS_PROVIDER.equals(providerName)) {
-            provider.setPrivateKey(serverPrivateKey.getKey(), serverPrivateKey.getId(), serverPrivateKey.getAlgorithm());
+            setProviderPrivateKey(provider, providerPrivateKey);
         }
 
         // initialize provider after setting all the fields so that the initialize code can use them
@@ -204,8 +208,47 @@ public class InstanceProviderManager {
             return null;
         }
 
-        providerMap.put(classKey, provider);
+        // the server key may have been replaced while this provider was being created
+
+        synchronized (this) {
+            if (ZTS_PROVIDER.equals(providerName)) {
+                if (providerPrivateKey != serverPrivateKey) {
+                    setProviderPrivateKey(provider, serverPrivateKey);
+                }
+                ztsProviderKeys.add(classKey);
+            }
+            providerMap.put(classKey, provider);
+        }
         return provider;
+    }
+
+    /**
+     * Replace the server private key given to the sys.auth.zts class provider,
+     * including any provider instance already created. The key is only stored
+     * once every existing provider has accepted it; if one rejects it, the
+     * providers already updated are given the previous key back.
+     * @param privateKey new server private key
+     * @throws IllegalArgumentException if a provider rejects the key
+     */
+    public synchronized void setServerPrivateKey(ServerPrivateKey privateKey) {
+        final List<InstanceProvider> updatedProviders = new ArrayList<>();
+        try {
+            for (String classKey : ztsProviderKeys) {
+                final InstanceProvider provider = providerMap.get(classKey);
+                setProviderPrivateKey(provider, privateKey);
+                updatedProviders.add(provider);
+            }
+        } catch (RuntimeException ex) {
+            for (InstanceProvider provider : updatedProviders) {
+                setProviderPrivateKey(provider, serverPrivateKey);
+            }
+            throw ex;
+        }
+        serverPrivateKey = privateKey;
+    }
+
+    static void setProviderPrivateKey(InstanceProvider provider, ServerPrivateKey privateKey) {
+        provider.setPrivateKey(privateKey.getKey(), privateKey.getId(), privateKey.getAlgorithm());
     }
 
     String getProviderEndpoint(URI uri, boolean useClientSSLContext, final String providerEndpoint) {
