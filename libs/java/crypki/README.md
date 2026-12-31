@@ -185,6 +185,7 @@ Settings:
   }
   ```
   `<key>` is an AWS key ARN, UUID or alias, a full GCP CryptoKeyVersion name, or a CloudHSM label. `default` is used when the domain or service has no `sshCertSignerKeyId`. An id without an entry is rejected.
+  An id sent by the client in an instance register or refresh request is only used if neither the domain nor the service has one, and it is listed in `athenz.zts.ssh_cert_signer_key_id_list`. Otherwise it is ignored. The list applies to both host and user certificates, so do not include an id if clients must not choose that CA.
 - `athenz.crypki.ssh.user_cert_expiry_mins` (default 720, 12 hours)
 - `athenz.crypki.ssh.host_cert_expiry_mins` (default 10080, 7 days)
 - `athenz.crypki.ssh.host_key_id_suffix` (default empty). Appended to the key id of host certificates.

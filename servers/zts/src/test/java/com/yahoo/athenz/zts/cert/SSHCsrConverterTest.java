@@ -130,7 +130,9 @@ public class SSHCsrConverterTest {
 
         InstanceCertManager manager = new InstanceCertManager(null, null, resolver, new DynamicConfigBoolean(true));
         try {
+            assertFalse(manager.isSSHCertRequestDataRequired());
             manager.setSSHSigner(signer);
+            assertEquals(manager.isSSHCertRequestDataRequired(), dataRequired);
             SSHCertRecord record = new SSHCertRecord();
             record.setService("sports.api");
             boolean result = manager.generateSSHIdentity(null, new InstanceIdentity().setName("sports.api"),

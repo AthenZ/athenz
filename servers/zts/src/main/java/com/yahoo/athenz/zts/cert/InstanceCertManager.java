@@ -509,6 +509,14 @@ public class InstanceCertManager {
         }
     }
 
+    /**
+     * @return true if the configured ssh signer requires the certificate
+     * request data, see {@link SSHSigner#isCertRequestDataRequired()}
+     */
+    public boolean isSSHCertRequestDataRequired() {
+        return sshSigner != null && sshSigner.isCertRequestDataRequired();
+    }
+
     void setSSHSigner(SSHSigner sshSigner) {
         this.sshSigner = sshSigner;
     }
@@ -1228,7 +1236,7 @@ public class InstanceCertManager {
         // signers that require the request data always have their ip addresses
         // validated regardless of the configured setting
 
-        final boolean requestDataRequired = sshSigner != null && sshSigner.isCertRequestDataRequired();
+        final boolean requestDataRequired = isSSHCertRequestDataRequired();
         final boolean validateIPs = validateIPAddress.get() || requestDataRequired;
 
         LOGGER.debug("Validate CSR principals: {}", principals);
