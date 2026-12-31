@@ -55,14 +55,19 @@ class ZPEUpdater {
                 }
             });
         } catch (e) {
-            logger.error('watchPolicyDir: invalid filePath: ' + e.fileName);
-            _dirWatcher.close();
+            logger.error(
+                'watchPolicyDir: unable to watch directory=' +
+                    config.policyDir +
+                    ': ' +
+                    e.message
+            );
         }
     }
 
     static closeWatcher() {
-        if (!_dirWatcher) {
+        if (_dirWatcher) {
             _dirWatcher.close();
+            _dirWatcher = null;
         }
     }
 

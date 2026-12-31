@@ -45,7 +45,7 @@
         "wdio": "wdio run ./wdio.conf.js"
     },
     "dependencies": {
-        "@athenz/auth-core": "1.0.0",
+        "@athenz/auth-core": "1.0.1",
         "@denali-design/icons": "1.2.0",
         "@denali-design/react": "1.0.0-alpha.1",
         "@emotion/cache": "11.10.3",
