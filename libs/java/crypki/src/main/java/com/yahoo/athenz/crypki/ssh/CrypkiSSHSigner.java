@@ -184,7 +184,7 @@ public class CrypkiSSHSigner implements SSHSigner {
             criticalOptions.put("source-address", SSHSourceAddress.toOption(data.getSources()));
         }
         if (data.getCommand() != null && !data.getCommand().isEmpty()) {
-            criticalOptions.put("force-command", data.getCommand());
+            criticalOptions.put(SSHCertificateMinter.FORCE_COMMAND, data.getCommand());
         }
         final String keyId = keyIds.user(requester(principal), request);
         final String certificate = minter.mintUser(caKey(SSHConsts.CERT_TYPE_USER, signerKeyId),

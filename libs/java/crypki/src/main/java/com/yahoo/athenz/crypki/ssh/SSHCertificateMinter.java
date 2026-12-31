@@ -31,6 +31,8 @@ import java.util.TreeMap;
  */
 final class SSHCertificateMinter {
 
+    static final String FORCE_COMMAND = "force-command";
+
     private static final int TYPE_USER = 1;
     private static final int TYPE_HOST = 2;
     private static final int NONCE_LENGTH = 32;
@@ -45,12 +47,18 @@ final class SSHCertificateMinter {
             "permit-pty", "",
             "permit-user-rc", ""));
 
+    // sshd allows forwarding and runs the user rc file even if the certificate
+    // is limited to a command
+    private static final SortedMap<String, String> USER_COMMAND_EXTENSIONS = new TreeMap<>(Map.of(
+            "permit-pty", ""));
+
     private final SecureRandom random = new SecureRandom();
 
     String mintUser(SSHCaKey caKey, String publicKey, String keyId, List<String> principals,
             Map<String, String> criticalOptions, int validitySecs) {
         return mint(caKey, TYPE_USER, publicKey, keyId, principals, new TreeMap<>(criticalOptions),
-                USER_EXTENSIONS, validitySecs);
+                criticalOptions.containsKey(FORCE_COMMAND) ? USER_COMMAND_EXTENSIONS : USER_EXTENSIONS,
+                validitySecs);
     }
 
     /**

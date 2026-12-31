@@ -392,8 +392,10 @@ public class CrypkiSSHSignerTest {
         assertEquals(cert.validBefore - cert.validAfter, 3600 + 12 * 3600);
         assertEquals(cert.critical.toString(),
                 "{force-command=uptime, source-address=10.0.0.0/8,10.1.2.3/32,::1/128}");
-        assertEquals(new ArrayList<>(cert.extensions.keySet()), List.of("permit-X11-forwarding",
-                "permit-agent-forwarding", "permit-port-forwarding", "permit-pty", "permit-user-rc"));
+
+        // no forwarding or user rc file if the certificate is limited to a command
+
+        assertEquals(new ArrayList<>(cert.extensions.keySet()), List.of("permit-pty"));
         assertEquals(cert.signatureType, "ecdsa-sha2-nistp384");
         assertSigned(cert, keys.get("user-ca"), "SHA384withECDSA");
         assertEquals(signer.getSignerCertificate("user", null),
@@ -420,6 +422,13 @@ public class CrypkiSSHSignerTest {
         request.getCertRequestMeta().setOrigin("host1.example.com").setRequestor(null);
         Cert cert = parse(issue(signer(), principal, request), 2);
         assertTrue(cert.critical.isEmpty());
+        assertEquals(new ArrayList<>(cert.extensions.keySet()), List.of("permit-X11-forwarding",
+                "permit-agent-forwarding", "permit-port-forwarding", "permit-pty", "permit-user-rc"));
+
+        // the sources do not change the extensions
+
+        request.getCertRequestData().setSources(List.of("10.1.2.3"));
+        assertEquals(parse(issue(signer(), principal, request), 2).extensions, cert.extensions);
         assertEquals(cert.validBefore - cert.validAfter, 3600 + 3600);
         assertTrue(cert.keyId.contains("\"reqUser\":\"sports.api\",\"reqIP\":\"\",\"reqHost\":\"host1.example.com\""));
     }

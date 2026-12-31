@@ -219,6 +219,6 @@ Request handling:
 - The requester in the key id is the authenticated principal, or the service of the instance during a register or refresh. The `requestor` in the request is ignored. In the key id of host certificates any character other than letters, digits and `._:/@-` is replaced with `_`.
 - User names are converted to lower case before they are authorized and signed.
 - A public key and at least one principal are required. Key pairs are never generated and `touchPublicKey` is rejected.
-- For user certificates `sources` becomes the `source-address` option. It must only have IP addresses and CIDR blocks. `command` becomes `force-command`. Host certificates support neither.
+- For user certificates `sources` becomes the `source-address` option. It must only have IP addresses and CIDR blocks. `command` becomes `force-command`, and such a certificate does not allow agent, port or X11 forwarding, or running `~/.ssh/rc`. Host certificates support neither.
 - `destinations`, `caPubKeyAlgo` and `clientInfo` are ignored.
 - ZTS caches the CA public keys, so changing a CA key requires a restart.
