@@ -653,6 +653,32 @@ public final class TokenIssuancePolicy {
     }
 
     /**
+     * Reject a certificate-bound actor token (cnf.x5t#S256) unless the principal
+     * was authenticated with the same certificate.
+     */
+    public static void validateActorTokenCertificateBinding(final OAuth2Token actorToken, final Principal principal,
+            final String caller, final String principalDomain, final TokenIssuanceErrors errors) {
+
+        final Object confirm = actorToken.getClaim(OAuth2Token.CLAIM_CONFIRM);
+        final Object tokenCertHash = confirm instanceof Map ?
+                ((Map<?, ?>) confirm).get(AccessToken.CLAIM_CONFIRM_X509_HASH) : null;
+        if (tokenCertHash == null) {
+            return;
+        }
+
+        final X509Certificate cert = principal.getX509Certificate();
+        if (cert != null) {
+            AccessToken certToken = new AccessToken();
+            certToken.setConfirmX509CertHash(cert);
+            if (tokenCertHash.equals(certToken.getConfirmEntry(AccessToken.CLAIM_CONFIRM_X509_HASH))) {
+                return;
+            }
+        }
+        throw errors.forbiddenError("Client certificate does not match actor token cnf.x5t#S256",
+                caller, ZTSConsts.ZTS_UNKNOWN_DOMAIN, principalDomain);
+    }
+
+    /**
      * @return the error message for a principal not included in the requested roles
      */
     public static String tokenErrorMessage(final String caller, final String principalName, final String domainName,

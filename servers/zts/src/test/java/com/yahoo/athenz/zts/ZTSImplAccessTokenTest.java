@@ -6897,10 +6897,13 @@ public class ZTSImplAccessTokenTest {
     @Test
     public void testProcessAccessTokenDelegationRequestCertBoundActorTokenNoProof() {
 
-        // the check only applies to the DPoP binding of the actor token
-
-        AccessTokenResponse response = processDPoPActorTokenDelegation(Map.of("x5t#S256", "cert-hash"), null);
-        assertEquals(response.getToken_type(), "Bearer");
+        try {
+            processDPoPActorTokenDelegation(Map.of("x5t#S256", "cert-hash"), null);
+            fail("certificate-bound actor token must not be accepted without the certificate");
+        } catch (ResourceException ex) {
+            assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+            assertTrue(ex.getMessage().contains("Client certificate does not match actor token cnf.x5t#S256"));
+        }
     }
 
     @Test
@@ -9458,5 +9461,72 @@ public class ZTSImplAccessTokenTest {
         }
 
         cloudStore.close();
+    }
+
+    @Test
+    public void testDelegationActorTokenIssuedToRoleCertificateRejected() throws Exception {
+
+        System.setProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY, "src/test/resources/unit_test_zts_at_private.pem");
+        CloudStore cloudStore = new CloudStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, store);
+        System.setProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY, "src/test/resources/unit_test_zts_private.pem");
+
+        // actor tokens are issued and signed by the server in this test
+
+        ServerPrivateKey serverKey = getServerPrivateKey(ztsImpl, ztsImpl.keyAlgoForJsonWebObjects);
+        ztsImpl.tokenConfigOptions.setJwtIDTProcessor(createIDTokenProcessor());
+        ztsImpl.tokenConfigOptions.setPublicKeyProvider(getServerPublicKeyProvider(serverKey.getKey()));
+        ztsImpl.tokenConfigOptions.setOauth2Issuers(Set.of(ztsImpl.ztsOAuthIssuer));
+
+        for (String domainName : List.of("coretech", "sourcedomain", "targetdomain")) {
+            store.processSignedDomain(createSignedDomain(domainName, "weather", "storage", true), false);
+        }
+        final String client = "coretech.jwt";
+        addTokenTargetExchangePolicy("targetdomain", "sourcedomain", client, "writers");
+
+        PrivateKey tokenKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        final String accessTokenType = "urn:ietf:params:oauth:token-type:access_token";
+        final String delegationRequest = "grant_type=urn:ietf:params:oauth:grant-type:token-exchange"
+                + "&requested_token_type=" + accessTokenType
+                + "&subject_token=" + createAccessToken(tokenKey, "0", "user_domain.user", "sourcedomain",
+                        List.of("targetdomain:role.writers"), client, null, System.currentTimeMillis() / 1000 + 3600)
+                + "&subject_token_type=" + accessTokenType
+                + "&audience=targetdomain&scope=targetdomain:role.writers"
+                + "&actor_token_type=" + accessTokenType + "&actor_token=";
+        final String actorTokenRequest = "grant_type=client_credentials&scope=coretech:role.writers";
+
+        // an actor token issued to the service certificate is accepted with the same certificate
+
+        Principal servicePrincipal = authenticateCertificate(client, client);
+        final String serviceToken = ztsImpl.postAccessTokenRequest(createResourceContext(servicePrincipal),
+                actorTokenRequest).getAccess_token();
+        assertNotNull(ztsImpl.postAccessTokenRequest(createResourceContext(servicePrincipal),
+                delegationRequest + serviceToken).getAccess_token());
+
+        // a role certificate can obtain a token for its own role, but that token must not
+        // be accepted as an actor token without a certificate, with the role certificate
+        // or with some other service certificate
+
+        Principal rolePrincipal = authenticateCertificate("coretech:role.writers", client);
+        final String roleToken = ztsImpl.postAccessTokenRequest(createResourceContext(rolePrincipal),
+                actorTokenRequest).getAccess_token();
+        final String bindingError = "Client certificate does not match actor token cnf.x5t#S256";
+        assertDelegationRejected(ztsImpl, null, delegationRequest + roleToken, bindingError);
+        assertDelegationRejected(ztsImpl, rolePrincipal, delegationRequest + roleToken,
+                "Role Identity not authorized for request");
+        assertDelegationRejected(ztsImpl, servicePrincipal, delegationRequest + roleToken, bindingError);
+
+        cloudStore.close();
+    }
+
+    private void assertDelegationRejected(ZTSImpl ztsImpl, Principal principal, final String tokenRequest,
+            final String expectedError) {
+        try {
+            ztsImpl.postAccessTokenRequest(createResourceContext(principal), tokenRequest);
+            fail("delegation request accepted");
+        } catch (ResourceException ex) {
+            assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+            assertTrue(ex.getMessage().contains(expectedError), ex.getMessage());
+        }
     }
 }

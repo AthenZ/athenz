@@ -3334,6 +3334,14 @@ public class ZTSImpl implements ZTSHandler {
                     caller, ZTSConsts.ZTS_UNKNOWN_DOMAIN, principalDomain);
         }
 
+        // similarly, a certificate-bound actor token is only accepted when the
+        // request is authenticated with the certificate it's bound to. otherwise,
+        // a token issued to a role certificate could be used without the certificate
+        // to bypass the role identity check
+
+        TokenIssuancePolicy.validateActorTokenCertificateBinding(actorToken, principal, caller,
+                principalDomain, tokenIssuanceErrors());
+
         // Optional actor parameter means: issue this delegated AT with may_act
         // so that the next actor can perform another delegated token exchange.
         final String actor = accessTokenRequest.getActor();

@@ -212,6 +212,8 @@ Requirements:
   parameter set to `urn:ietf:params:oauth:token-type:id_token`, `urn:ietf:params:oauth:token-type:id-access-token` or
   `urn:ietf:params:oauth:token-type:jwt`
 - The subject_token must have a valid `may_act` claim that includes a `sub` claim that matches the actor_token's subject
+- If the actor_token is bound to a certificate (`cnf` claim with `x5t#S256`), the request must be authenticated with that
+  same certificate
 - If the `subject_token` includes a SPIFFE ID in the `spiffe` claim, ZTS copies it into the issued access token `spiffe` claim.
 - The requesting principal must not be an authorized service principal or a role identity (role certificate)
 

@@ -1229,6 +1229,8 @@ public class ExternalPdpTokenProcessor implements Closeable {
                     caller, ZTSConsts.ZTS_UNKNOWN_DOMAIN, principalDomain);
         }
 
+        TokenIssuancePolicy.validateActorTokenCertificateBinding(actorToken, principal, caller, principalDomain, errors);
+
         final String actor = accessTokenRequest.getActor();
         if (actor != null) {
             validate(actor, TYPE_SERVICE_NAME, principalDomain, caller);

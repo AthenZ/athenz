@@ -1407,6 +1407,11 @@ public class ExternalPdpTokenProcessorTest {
         Mockito.when(boundActor.getConfirmJwkThumbprint()).thenReturn("jkt");
         assertParity(ResourceException.FORBIDDEN, ctx, client, exchangeRequest(boundActor), "weather");
 
+        OAuth2Token certBoundActor = Mockito.mock(OAuth2Token.class);
+        Mockito.when(certBoundActor.getSubject()).thenReturn("weather.api");
+        Mockito.when(certBoundActor.getClaim("cnf")).thenReturn(Map.of("x5t#S256", "cert-hash"));
+        assertParity(ResourceException.FORBIDDEN, ctx, client, exchangeRequest(certBoundActor), "weather");
+
         OAuth2Token actor = Mockito.mock(OAuth2Token.class);
         Mockito.when(actor.getSubject()).thenReturn("weather.api");
         AccessTokenRequest request = exchangeRequest(actor);
