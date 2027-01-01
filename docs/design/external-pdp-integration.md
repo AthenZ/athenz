@@ -639,9 +639,10 @@ candidates in AUTHORITATIVE mode. ZTS uses the roles defined in the domain inste
   requested scope, which is also sent to the PDP as context. It applies in the same modes
   as `max_candidate_roles` and returns `400 invalid_scope`. It is checked before the scope
   is parsed, because `max_candidate_roles` counts only the candidate roles and not the
-  undefined or unknown role names in the scope. The token exchange and JAG exchange flows
-  also parse the scope of the subject token or JAG assertion, and use it when the request
-  omits the scope, so the limit applies to that scope as well.
+  undefined or unknown role names in the scope. The limit also applies to the scope claim
+  of the subject token (or JAG assertion) and the actor token. The exchange flows parse
+  those scopes, and use them when the request omits the scope, and the request context
+  forwards them to the PDP.
 
 This keeps the contract to Access Evaluation(s) only (section 5.2).
 
@@ -951,7 +952,7 @@ All properties are commented out in `zts.properties`. Nothing changes until `mod
 #athenz.zts.external_pdp.max_candidate_roles=64
 
 # FILTER and AUTHORITATIVE: maximum length of the requested scope and of the
-# subject token or JAG assertion scope
+# subject token, JAG assertion and actor token scopes
 #athenz.zts.external_pdp.max_scope_length=32768
 
 # Additional claims (claims_allowed is required when claims are enabled)

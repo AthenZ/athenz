@@ -773,9 +773,23 @@ public class ExternalPdpTokenProcessorTest {
         }
     }
 
+    private AccessTokenRequest delegationRequest(String actorScope) {
+        OAuth2Token actorToken = Mockito.mock(OAuth2Token.class);
+        Mockito.when(actorToken.getSubject()).thenReturn("weather.api");
+        Mockito.when(actorToken.getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(actorScope);
+        AccessTokenRequest request = exchangeRequest(actorToken);
+        Mockito.when(request.getActor()).thenReturn("coretech.next");
+        Mockito.when(request.getSubjectTokenObj().getClaim(AccessToken.CLAIM_SCOPE_STD))
+                .thenReturn("coretech:role.readers");
+        LinkedHashMap<String, Object> act = new LinkedHashMap<>();
+        act.put("sub", "weather.first");
+        Mockito.when(request.getSubjectTokenObj().getAct()).thenReturn(act);
+        return request;
+    }
+
     @Test
-    public void testInheritedScopeLengthLimit() {
-        final String inherited = "coretech:role.readers coretech:role.writers";
+    public void testTokenScopeLengthLimit() {
+        final String longScope = "coretech:role.readers coretech:role.writers";
         Principal weatherClient = SimplePrincipal.create("weather", "api", "creds", 0, null);
         Principal coretechClient = SimplePrincipal.create("coretech", "api", "creds", 0, null);
         setAuthorizer(exchangeAuthorizer(weatherClient, true, true));
@@ -788,15 +802,21 @@ public class ExternalPdpTokenProcessorTest {
             throw new ExternalPdpException(ExternalPdpException.Code.TIMEOUT, "slow");
         };
 
-        // omitting the request scope must not bypass the limit through the
-        // subject token or jag assertion scope, nor must a narrowed scope
+        // a short or omitted request scope must not bypass the limit through the
+        // scope of the subject token, jag assertion or actor token
         assertEquals(status(() -> processor.process(weatherCtx, weatherClient, exchangeRequest(null),
                 "weather", "api")), ResourceException.BAD_REQUEST);
-        assertEquals(status(() -> processor.process(coretechCtx, coretechClient, jagExchangeRequest(inherited),
+        assertEquals(status(() -> processor.process(weatherCtx, weatherClient, delegationRequest(longScope),
+                "weather", "api")), ResourceException.BAD_REQUEST);
+        assertEquals(status(() -> processor.process(coretechCtx, coretechClient, jagExchangeRequest(longScope),
                 "coretech", "api")), ResourceException.BAD_REQUEST);
-        AccessTokenRequest narrowed = jagExchangeRequest(inherited);
+        AccessTokenRequest narrowed = jagExchangeRequest(longScope);
         Mockito.when(narrowed.getScope()).thenReturn("coretech:role.readers");
         assertEquals(status(() -> processor.process(coretechCtx, coretechClient, narrowed,
+                "coretech", "api")), ResourceException.BAD_REQUEST);
+        AccessTokenRequest jagIssue = jagIssueRequest("coretech:role.readers");
+        Mockito.when(jagIssue.getSubjectTokenObj().getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(longScope);
+        assertEquals(status(() -> processor.process(coretechCtx, coretechClient, jagIssue,
                 "coretech", "api")), ResourceException.BAD_REQUEST);
         assertTrue(pdp.requests.isEmpty());
 
@@ -814,34 +834,33 @@ public class ExternalPdpTokenProcessorTest {
                     ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH, "30");
             assertNotNull(processor.process(weatherCtx, weatherClient, exchangeRequest(null),
                     "weather", "api").getAccess_token());
-            assertNotNull(processor.process(coretechCtx, coretechClient, jagExchangeRequest(inherited),
+            assertNotNull(processor.process(weatherCtx, weatherClient, delegationRequest(longScope),
+                    "weather", "api").getAccess_token());
+            assertNotNull(processor.process(coretechCtx, coretechClient, jagExchangeRequest(longScope),
                     "coretech", "api").getAccess_token());
             assertTrue(pdp.requests.isEmpty());
-            assertTrue(metrics.contains(ExternalPdpTokenProcessor.METRIC_AUDIT_DIFF
-                    + "[flow, impersonation, outcome, target_reject]"), target);
-            assertTrue(metrics.contains(ExternalPdpTokenProcessor.METRIC_AUDIT_DIFF
-                    + "[flow, jag_exchange, outcome, target_reject]"), target);
+            for (String flow : new String[] { "impersonation", "delegation", "jag_exchange" }) {
+                assertTrue(metrics.contains(ExternalPdpTokenProcessor.METRIC_AUDIT_DIFF
+                        + "[flow, " + flow + ", outcome, target_reject]"), target + " " + flow);
+            }
         }
     }
 
     @Test
-    public void testInheritedScope() {
-        assertNull(ExternalPdpTokenProcessor.inheritedScope(new AccessTokenRequest(
-                scopeBody("coretech:role.readers"), zts.tokenConfigOptions)));
-        assertEquals(ExternalPdpTokenProcessor.inheritedScope(exchangeRequest(null)),
-                "coretech:role.readers coretech:role.writers");
-        assertEquals(ExternalPdpTokenProcessor.inheritedScope(jagExchangeRequest("coretech:domain")),
-                "coretech:domain");
+    public void testTokenScope() {
+        assertNull(ExternalPdpTokenProcessor.tokenScope(null));
+        OAuth2Token token = Mockito.mock(OAuth2Token.class);
+        assertNull(ExternalPdpTokenProcessor.tokenScope(token));
+        Mockito.when(token.getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(List.of("a", "b"));
+        assertEquals(ExternalPdpTokenProcessor.tokenScope(token), "[a, b]");
 
-        AccessTokenRequest noClaim = exchangeRequest(null);
-        Mockito.when(noClaim.getSubjectTokenObj().getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(null);
-        assertNull(ExternalPdpTokenProcessor.inheritedScope(noClaim));
-        AccessTokenRequest noSubject = exchangeRequest(null);
-        Mockito.when(noSubject.getSubjectTokenObj()).thenReturn(null);
-        assertNull(ExternalPdpTokenProcessor.inheritedScope(noSubject));
-        AccessTokenRequest noJag = jagExchangeRequest("coretech:domain");
-        Mockito.when(noJag.getJagTokenObj()).thenReturn(null);
-        assertNull(ExternalPdpTokenProcessor.inheritedScope(noJag));
+        AccessTokenRequest standard = new AccessTokenRequest(scopeBody("coretech:role.readers"),
+                zts.tokenConfigOptions);
+        assertNull(ExternalPdpTokenProcessor.contextSubjectToken(standard));
+        AccessTokenRequest exchange = exchangeRequest(null);
+        assertSame(ExternalPdpTokenProcessor.contextSubjectToken(exchange), exchange.getSubjectTokenObj());
+        AccessTokenRequest jag = jagExchangeRequest("coretech:domain");
+        assertSame(ExternalPdpTokenProcessor.contextSubjectToken(jag), jag.getJagTokenObj());
     }
 
     @Test
@@ -1424,6 +1443,7 @@ public class ExternalPdpTokenProcessorTest {
         Mockito.when(jagToken.getAudience()).thenReturn(zts.ztsOAuthIssuer);
         Mockito.when(jagToken.getClientId()).thenReturn("coretech.api");
         Mockito.when(jagToken.getScopeStd()).thenReturn(scope);
+        Mockito.when(jagToken.getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(scope);
         Mockito.when(jagToken.getIssuer()).thenReturn(zts.ztsOAuthIssuer);
         Mockito.when(jagToken.getSubject()).thenReturn(USER);
         AccessTokenRequest request = Mockito.mock(AccessTokenRequest.class);
