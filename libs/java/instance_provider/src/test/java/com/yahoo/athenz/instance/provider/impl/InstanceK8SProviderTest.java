@@ -20,6 +20,7 @@ import com.yahoo.athenz.auth.token.jwts.JwtsHelper;
 import com.yahoo.athenz.auth.util.Crypto;
 import com.yahoo.athenz.instance.provider.InstanceConfirmation;
 import com.yahoo.athenz.instance.provider.InstanceProvider;
+import com.yahoo.athenz.instance.provider.KubernetesDistributionValidator;
 import com.yahoo.athenz.instance.provider.ProviderResourceException;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -34,6 +35,7 @@ import software.amazon.awssdk.services.sts.model.AssumeRoleRequest;
 import software.amazon.awssdk.services.sts.model.AssumeRoleResponse;
 import software.amazon.awssdk.services.sts.model.Credentials;
 
+import javax.net.ssl.SSLContext;
 import java.io.File;
 import java.io.IOException;
 import java.security.PublicKey;
@@ -110,6 +112,50 @@ public class InstanceK8SProviderTest {
         } catch (ProviderResourceException re){
             assertEquals(re.getCode(), ProviderResourceException.FORBIDDEN);
         }
+        provider.close();
+    }
+
+    @Test
+    public void testConfirmInstanceCertSignerAttributes() throws ProviderResourceException {
+        InstanceK8SProvider provider = new InstanceK8SProvider();
+        provider.kubernetesDistributionValidatorMap = Map.of("test", new KubernetesDistributionValidator() {
+            @Override
+            public void initialize(SSLContext sslContext, Authorizer authorizer) {
+            }
+
+            @Override
+            public String validateIssuer(InstanceConfirmation confirmation, IdTokenAttestationData attestationData,
+                    StringBuilder errMsg) {
+                return "https://issuer.athenz.io";
+            }
+
+            @Override
+            public boolean validateAttestationData(InstanceConfirmation confirmation,
+                    IdTokenAttestationData attestationData, String issuer, StringBuilder errMsg) {
+                InstanceUtils.setCertSignerAttribute(confirmation, "k8sCluster", "my-cluster");
+                return true;
+            }
+
+            @Override
+            public boolean validateSanDNSEntries(InstanceConfirmation confirmation, StringBuilder errMsg) {
+                return true;
+            }
+        });
+
+        InstanceConfirmation confirmation = new InstanceConfirmation();
+        confirmation.setDomain("my-domain");
+        confirmation.setService("my-service");
+        confirmation.setAttributes(new HashMap<>());
+        confirmation.getAttributes().put(InstanceProvider.ZTS_INSTANCE_CLOUD, "test");
+        confirmation.getAttributes().put(ZTS_INSTANCE_SAN_DNS, "my-service.my-domain.athenz.cloud");
+        confirmation.setAttestationData("{\"identityToken\": \"token\"}");
+
+        provider.confirmInstance(confirmation);
+
+        assertEquals(confirmation.getAttributes().size(), 3);
+        assertEquals(confirmation.getAttributes().get(InstanceProvider.ZTS_CERT_REFRESH), "false");
+        assertEquals(InstanceUtils.extractCertSignerAttributes(confirmation.getAttributes()),
+                Map.of("k8sCluster", "my-cluster"));
         provider.close();
     }
 

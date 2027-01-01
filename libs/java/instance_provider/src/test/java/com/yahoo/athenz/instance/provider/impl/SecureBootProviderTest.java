@@ -356,6 +356,52 @@ public class SecureBootProviderTest {
     }
 
     @Test
+    public void testConfirmAndRefreshInstanceCertSignerAttributes() throws ProviderResourceException {
+        System.setProperty(SecureBootProvider.ZTS_PROP_SB_ATTR_VALIDATOR_FACTORY_CLASS, "com.yahoo.athenz.instance.provider.impl.MockAttrValidatorFactory");
+
+        SecureBootProvider provider = new SecureBootProvider();
+        provider.initialize("sys.auth.sb-provider", "com.yahoo.athenz.instance.provider.impl.SecureBootProvider", null, null);
+        provider.setAttrValidator(instanceConfirmation -> {
+            InstanceUtils.setCertSignerAttribute(instanceConfirmation, "hardwareId", "hw-1234");
+            return true;
+        });
+
+        InstanceConfirmation confirmation = new InstanceConfirmation();
+        confirmation.setAttestationData("sample attestation data");
+        confirmation.setDomain("sports");
+        confirmation.setService("api");
+        confirmation.setProvider("sys.auth.sb-provider");
+
+        Map<String, String> attributes = new HashMap<>();
+        attributes.put(InstanceProvider.ZTS_INSTANCE_SAN_DNS, "api.sports.zts.athenz.cloud,inst1.instanceid.athenz.zts.athenz.cloud");
+        attributes.put(InstanceProvider.ZTS_INSTANCE_HOSTNAME, "athenz-examples1.abc.com");
+        attributes.put(InstanceProvider.ZTS_INSTANCE_CERT_ISSUER_DN, "CN=issuer1");
+        attributes.put(InstanceProvider.ZTS_INSTANCE_CERT_SUBJECT_DN,
+                "CN=athenz-examples1.abc.com,OU=Testing Domain,O=Athenz,L=LA,ST=CA,C=US");
+        confirmation.setAttributes(attributes);
+
+        InstanceConfirmation result = provider.confirmInstance(confirmation);
+        assertEquals(result.getAttributes().size(), 2);
+        assertEquals(result.getAttributes().get(InstanceProvider.ZTS_CERT_SSH), "true");
+        assertEquals(InstanceUtils.extractCertSignerAttributes(result.getAttributes()),
+                Map.of("hardwareId", "hw-1234"));
+
+        attributes = new HashMap<>();
+        attributes.put(InstanceProvider.ZTS_INSTANCE_SAN_DNS, "api.sports.zts.athenz.cloud,inst1.instanceid.athenz.zts.athenz.cloud");
+        attributes.put(InstanceProvider.ZTS_INSTANCE_HOSTNAME, "athenz-examples1.abc.com");
+        attributes.put(InstanceProvider.ZTS_INSTANCE_CERT_HOSTNAME, "athenz-examples1.abc.com");
+        confirmation.setAttributes(attributes);
+
+        result = provider.refreshInstance(confirmation);
+        assertEquals(result.getAttributes().size(), 2);
+        assertEquals(InstanceUtils.extractCertSignerAttributes(result.getAttributes()),
+                Map.of("hardwareId", "hw-1234"));
+
+        provider.close();
+        System.clearProperty(SecureBootProvider.ZTS_PROP_SB_ATTR_VALIDATOR_FACTORY_CLASS);
+    }
+
+    @Test
     public void testRefreshInstance() throws ProviderResourceException {
         System.setProperty(SecureBootProvider.ZTS_PROP_SB_ATTR_VALIDATOR_FACTORY_CLASS, "com.yahoo.athenz.instance.provider.impl.MockAttrValidatorFactory");
 

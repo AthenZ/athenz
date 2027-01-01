@@ -175,9 +175,15 @@ public class SecureBootProvider implements InstanceProvider {
             throw forbiddenError("Unable to validate certificate request DNS", logTxt(confirmation));
         }
 
+        // all checks passed so carry over any cert signer attributes set by the
+        // attribute validator before replacing the request attributes
+
+        final Map<String, String> certSignerAttrs = InstanceUtils.extractCertSignerAttributes(instanceAttributes);
+
         Map<String, String> attributes = new HashMap<>();
         attributes.put(InstanceProvider.ZTS_CERT_SSH, "true");
         confirmation.setAttributes(attributes);
+        certSignerAttrs.forEach((name, value) -> InstanceUtils.setCertSignerAttribute(confirmation, name, value));
 
         return confirmation;
     }

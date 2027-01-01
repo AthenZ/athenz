@@ -136,10 +136,16 @@ public class InstanceK8SProvider implements InstanceProvider {
             throw error("Unable to validate certificate request hostnames. Additional details=" + errMsg);
         }
 
+        // all checks passed so carry over any cert signer attributes set by the
+        // distribution validator before replacing the request attributes
+
+        final Map<String, String> certSignerAttrs = InstanceUtils.extractCertSignerAttributes(instanceAttributes);
+
         Map<String, String> attributes = new HashMap<>();
         attributes.put(InstanceProvider.ZTS_CERT_EXPIRY_TIME, Long.toString(certValidityTime));
         attributes.put(ZTS_CERT_REFRESH, "false");
         confirmation.setAttributes(attributes);
+        certSignerAttrs.forEach((name, value) -> InstanceUtils.setCertSignerAttribute(confirmation, name, value));
 
         return confirmation;
     }
