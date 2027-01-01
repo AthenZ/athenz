@@ -846,21 +846,99 @@ public class ExternalPdpTokenProcessorTest {
         }
     }
 
-    @Test
-    public void testTokenScope() {
-        assertNull(ExternalPdpTokenProcessor.tokenScope(null));
-        OAuth2Token token = Mockito.mock(OAuth2Token.class);
-        assertNull(ExternalPdpTokenProcessor.tokenScope(token));
-        Mockito.when(token.getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(List.of("a", "b"));
-        assertEquals(ExternalPdpTokenProcessor.tokenScope(token), "[a, b]");
+    private AccessToken scpOnlyJAG(List<String> scp) {
+        AccessToken source = new AccessToken();
+        source.setScope(scp);
+        // setScope also sets the scope claim, so clear it to sign an scp-only assertion
+        source.setScopeStd(null);
+        final long now = System.currentTimeMillis() / 1000;
+        source.setIssueTime(now);
+        source.setExpiryTime(now + 3600);
+        source.setSubject(USER);
+        source.setIssuer(zts.ztsOAuthIssuer);
+        source.setAudience(zts.ztsOAuthIssuer);
+        source.setClientId("coretech.api");
+        com.yahoo.athenz.auth.ServerPrivateKey signKey = zts.getSignPrivateKey(null);
+        return new AccessToken(source.getSignedToken(signKey.getKey(), signKey.getId(), signKey.getAlgorithm()),
+                Crypto.extractPublicKey(signKey.getKey()));
+    }
 
-        AccessTokenRequest standard = new AccessTokenRequest(scopeBody("coretech:role.readers"),
-                zts.tokenConfigOptions);
-        assertNull(ExternalPdpTokenProcessor.contextSubjectToken(standard));
-        AccessTokenRequest exchange = exchangeRequest(null);
-        assertSame(ExternalPdpTokenProcessor.contextSubjectToken(exchange), exchange.getSubjectTokenObj());
-        AccessTokenRequest jag = jagExchangeRequest("coretech:domain");
-        assertSame(ExternalPdpTokenProcessor.contextSubjectToken(jag), jag.getJagTokenObj());
+    @Test
+    public void testScpOnlyJAGScopeLengthLimit() {
+        AccessToken jag = scpOnlyJAG(List.of("coretech:role.readers", "coretech:role.writers"));
+        assertNull(jag.getClaim(AccessToken.CLAIM_SCOPE_STD));
+        assertEquals(jag.getScopeStd(), "coretech:role.readers coretech:role.writers");
+
+        Principal client = SimplePrincipal.create("coretech", "api", "creds", 0, null);
+        ResourceContext ctx = context(client, "coretech");
+        enable(ExternalPdpMode.FILTER, ExternalPdpConfig.PROP_FAIL_OPEN, "true",
+                ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH, "30");
+        pdp.handler = request -> {
+            throw new ExternalPdpException(ExternalPdpException.Code.TIMEOUT, "slow");
+        };
+
+        // the flow parses the scope built from scp, so an omitted or short
+        // request scope must not bypass the limit
+        AccessTokenRequest omitted = jagExchangeRequest(null);
+        Mockito.when(omitted.getJagTokenObj()).thenReturn(jag);
+        assertEquals(status(() -> processor.process(ctx, client, omitted, "coretech", "api")),
+                ResourceException.BAD_REQUEST);
+        AccessTokenRequest narrowed = jagExchangeRequest(null);
+        Mockito.when(narrowed.getJagTokenObj()).thenReturn(jag);
+        Mockito.when(narrowed.getScope()).thenReturn("coretech:role.readers");
+        assertEquals(status(() -> processor.process(ctx, client, narrowed, "coretech", "api")),
+                ResourceException.BAD_REQUEST);
+        assertTrue(pdp.requests.isEmpty());
+
+        // the same guard runs the AUDIT simulation of either target
+        assertTrue(processor.exceedsScopeLength(omitted));
+
+        AccessTokenRequest withinLimit = jagExchangeRequest(null);
+        Mockito.when(withinLimit.getJagTokenObj()).thenReturn(scpOnlyJAG(List.of("coretech:role.readers")));
+        assertFalse(processor.exceedsScopeLength(withinLimit));
+    }
+
+    @Test
+    public void testTokenScopeLengthSources() {
+        enable(ExternalPdpMode.FILTER, ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH, "30");
+        final String longScope = "coretech:role.readers coretech:role.writers";
+
+        assertFalse(processor.exceedsTokenScopeLength(null));
+        OAuth2Token token = Mockito.mock(OAuth2Token.class);
+        assertFalse(processor.exceedsTokenScopeLength(token));
+        Mockito.when(token.getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn("coretech:role.readers");
+        assertFalse(processor.exceedsTokenScopeLength(token));
+        Mockito.when(token.getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(longScope);
+        assertTrue(processor.exceedsTokenScopeLength(token));
+        // a non-string scope claim is still forwarded to the pdp
+        Mockito.when(token.getClaim(AccessToken.CLAIM_SCOPE_STD))
+                .thenReturn(List.of("coretech:role.readers", "coretech:role.writers"));
+        assertTrue(processor.exceedsTokenScopeLength(token));
+
+        // for an access token both the raw claim and the parsed scope are bounded
+        AccessToken jag = Mockito.mock(AccessToken.class);
+        assertFalse(processor.exceedsTokenScopeLength(jag));
+        Mockito.when(jag.getScopeStd()).thenReturn(longScope);
+        assertTrue(processor.exceedsTokenScopeLength(jag));
+        Mockito.when(jag.getScopeStd()).thenReturn("coretech:role.readers");
+        Mockito.when(jag.getClaim(AccessToken.CLAIM_SCOPE_STD)).thenReturn(longScope);
+        assertTrue(processor.exceedsTokenScopeLength(jag));
+
+        // every token in the request is checked whatever the request type
+        AccessTokenRequest request = Mockito.mock(AccessTokenRequest.class);
+        Mockito.when(request.getRequestType()).thenReturn(RequestType.ACCESS_TOKEN);
+        assertFalse(processor.exceedsScopeLength(request));
+        Mockito.when(request.getSubjectTokenObj()).thenReturn(token);
+        assertTrue(processor.exceedsScopeLength(request));
+        Mockito.when(request.getSubjectTokenObj()).thenReturn(null);
+        Mockito.when(request.getActorTokenObj()).thenReturn(token);
+        assertTrue(processor.exceedsScopeLength(request));
+        Mockito.when(request.getActorTokenObj()).thenReturn(null);
+        Mockito.when(request.getJagTokenObj()).thenReturn(jag);
+        assertTrue(processor.exceedsScopeLength(request));
+        Mockito.when(request.getJagTokenObj()).thenReturn(null);
+        Mockito.when(request.getScope()).thenReturn(longScope);
+        assertTrue(processor.exceedsScopeLength(request));
     }
 
     @Test

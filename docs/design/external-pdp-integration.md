@@ -639,10 +639,11 @@ candidates in AUTHORITATIVE mode. ZTS uses the roles defined in the domain inste
   requested scope, which is also sent to the PDP as context. It applies in the same modes
   as `max_candidate_roles` and returns `400 invalid_scope`. It is checked before the scope
   is parsed, because `max_candidate_roles` counts only the candidate roles and not the
-  undefined or unknown role names in the scope. The limit also applies to the scope claim
-  of the subject token (or JAG assertion) and the actor token. The exchange flows parse
-  those scopes, and use them when the request omits the scope, and the request context
-  forwards them to the PDP.
+  undefined or unknown role names in the scope. The limit also applies to every scope
+  taken from the tokens in the request, because the exchange flows parse them (and use
+  them when the request omits the scope) and the request context forwards them to the
+  PDP: the `scope` claim of the subject, actor and JAG tokens, and the JAG scope the
+  flow parses, which is built from the `scp` claim when `scope` is absent.
 
 This keeps the contract to Access Evaluation(s) only (section 5.2).
 

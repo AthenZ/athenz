@@ -494,28 +494,31 @@ public class ExternalPdpTokenProcessor implements Closeable {
         }
     }
 
-    // every scope that is parsed by the flows or forwarded to the pdp in the
-    // request context is bounded: the request scope and the scope claims of
-    // the subject (or jag assertion) and actor tokens
+    // bound every scope the flows parse or forward to the pdp: the request scope
+    // and, for every token in the request, the raw scope claim forwarded in the
+    // request context plus, for an access token (the jag assertion), the scope
+    // the flows parse, which is built from the scp claim if scope is absent
 
     boolean exceedsScopeLength(final AccessTokenRequest accessTokenRequest) {
         return exceedsScopeLength(accessTokenRequest.getScope())
-                || exceedsScopeLength(tokenScope(contextSubjectToken(accessTokenRequest)))
-                || exceedsScopeLength(tokenScope(accessTokenRequest.getActorTokenObj()));
+                || exceedsTokenScopeLength(accessTokenRequest.getSubjectTokenObj())
+                || exceedsTokenScopeLength(accessTokenRequest.getActorTokenObj())
+                || exceedsTokenScopeLength(accessTokenRequest.getJagTokenObj());
     }
 
     boolean exceedsScopeLength(final String scope) {
         return scope != null && scope.length() > config.getMaxScopeLength();
     }
 
-    static OAuth2Token contextSubjectToken(final AccessTokenRequest accessTokenRequest) {
-        return accessTokenRequest.getRequestType() == RequestType.JAG_JWT_BEARER
-                ? accessTokenRequest.getJagTokenObj() : accessTokenRequest.getSubjectTokenObj();
-    }
-
-    static String tokenScope(final OAuth2Token token) {
-        final Object scope = token == null ? null : token.getClaim(AccessToken.CLAIM_SCOPE_STD);
-        return scope == null ? null : scope.toString();
+    boolean exceedsTokenScopeLength(final OAuth2Token token) {
+        if (token == null) {
+            return false;
+        }
+        final Object scopeClaim = token.getClaim(AccessToken.CLAIM_SCOPE_STD);
+        if (scopeClaim != null && exceedsScopeLength(scopeClaim.toString())) {
+            return true;
+        }
+        return token instanceof AccessToken accessToken && exceedsScopeLength(accessToken.getScopeStd());
     }
 
     static String flowName(final AccessTokenRequest accessTokenRequest) {
@@ -642,7 +645,8 @@ public class ExternalPdpTokenProcessor implements Closeable {
         putIfNotEmpty(context, AuthZenRequestBuilder.CTX_PROXY_FOR_PRINCIPAL, accessTokenRequest.getProxyForPrincipal());
         putIfNotEmpty(context, AuthZenRequestBuilder.CTX_ACTOR, accessTokenRequest.getActor());
         context.put(AuthZenRequestBuilder.CTX_CLIENT, principal.getFullName());
-        final OAuth2Token subjectToken = contextSubjectToken(accessTokenRequest);
+        final OAuth2Token subjectToken = accessTokenRequest.getRequestType() == RequestType.JAG_JWT_BEARER
+                ? accessTokenRequest.getJagTokenObj() : accessTokenRequest.getSubjectTokenObj();
         if (subjectToken != null) {
             context.put(AuthZenRequestBuilder.CTX_SUBJECT_TOKEN, AuthZenRequestBuilder.tokenClaims(subjectToken));
         }
