@@ -642,6 +642,17 @@ public final class TokenIssuancePolicy {
     }
 
     /**
+     * Reject requests from role identities (principals authenticated with a role certificate).
+     */
+    public static void validatePrincipalNotRoleIdentity(final Principal principal, final String caller,
+            final TokenIssuanceErrors errors) {
+        if (principal != null && principal.getRoles() != null) {
+            throw errors.forbiddenError("Role Identity not authorized for request", caller,
+                    ZTSConsts.ZTS_UNKNOWN_DOMAIN, principal.getDomain());
+        }
+    }
+
+    /**
      * @return the error message for a principal not included in the requested roles
      */
     public static String tokenErrorMessage(final String caller, final String principalName, final String domainName,

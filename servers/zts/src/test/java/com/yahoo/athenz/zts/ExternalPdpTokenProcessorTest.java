@@ -1624,6 +1624,34 @@ public class ExternalPdpTokenProcessorTest {
     }
 
     @Test
+    public void testExchangeFlowsRoleIdentityRejected() {
+        SimplePrincipal service = (SimplePrincipal) SimplePrincipal.create("weather", "api", "creds", 0, null);
+        service.setRoles(List.of("sports:role.readers"));
+        SimplePrincipal client = (SimplePrincipal) SimplePrincipal.create("coretech", "api", "creds", 0, null);
+        client.setRoles(List.of("sports:role.readers"));
+        OAuth2Token actor = Mockito.mock(OAuth2Token.class);
+        Mockito.when(actor.getSubject()).thenReturn("weather.api");
+
+        for (ExternalPdpMode mode : List.of(ExternalPdpMode.FILTER, ExternalPdpMode.AUTHORITATIVE)) {
+            enable(mode);
+            assertRoleIdentityRejected(service, exchangeRequest(null), "weather");
+            assertRoleIdentityRejected(service, exchangeRequest(actor), "weather");
+            assertRoleIdentityRejected(client, jagIssueRequest("coretech:role.readers"), "coretech");
+            assertRoleIdentityRejected(client, jagExchangeRequest("coretech:domain"), "coretech");
+        }
+    }
+
+    private void assertRoleIdentityRejected(Principal principal, AccessTokenRequest request, String principalDomain) {
+        try {
+            processor.process(context(principal, "coretech"), principal, request, principalDomain, "api");
+            fail();
+        } catch (ResourceException ex) {
+            assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+            assertTrue(ex.getMessage().contains("Role Identity not authorized for request"), ex.getMessage());
+        }
+    }
+
+    @Test
     public void testJAGExchangeAuthoritative() {
         Principal client = SimplePrincipal.create("coretech", "api", "creds", 0, null);
         ResourceContext ctx = context(client, "coretech");
