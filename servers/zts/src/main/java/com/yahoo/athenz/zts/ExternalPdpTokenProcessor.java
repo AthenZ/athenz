@@ -469,7 +469,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
     AccessTokenResponse processFlow(final ResourceContext ctx, final Principal principal,
             final AccessTokenRequest accessTokenRequest, final String principalDomain, final String caller,
             final PdpRequest pr) {
-        checkScopeLength(accessTokenRequest.getScope(), caller, principalDomain);
+        checkScopeLength(accessTokenRequest, caller, principalDomain);
         switch (accessTokenRequest.getRequestType()) {
             case ACCESS_TOKEN_EXCHANGE:
                 TokenIssuancePolicy.disallowAuthorizedServicePrincipal(principal.getAuthorizedService(), "token exchange",
@@ -487,14 +487,37 @@ public class ExternalPdpTokenProcessor implements Closeable {
         }
     }
 
-    void checkScopeLength(final String scope, final String caller, final String principalDomain) {
-        if (exceedsScopeLength(scope)) {
+    void checkScopeLength(final AccessTokenRequest accessTokenRequest, final String caller,
+            final String principalDomain) {
+        if (exceedsScopeLength(accessTokenRequest)) {
             throw requestError(MSG_SCOPE_TOO_LONG, caller, ZTSConsts.ZTS_UNKNOWN_DOMAIN, principalDomain);
         }
     }
 
+    // the exchange flows parse the scope of the subject token or jag assertion
+    // (and use it when the request omits the scope) so it is bounded as well
+
+    boolean exceedsScopeLength(final AccessTokenRequest accessTokenRequest) {
+        return exceedsScopeLength(accessTokenRequest.getScope())
+                || exceedsScopeLength(inheritedScope(accessTokenRequest));
+    }
+
     boolean exceedsScopeLength(final String scope) {
         return scope != null && scope.length() > config.getMaxScopeLength();
+    }
+
+    static String inheritedScope(final AccessTokenRequest accessTokenRequest) {
+        switch (accessTokenRequest.getRequestType()) {
+            case ACCESS_TOKEN_EXCHANGE:
+                final OAuth2Token subjectToken = accessTokenRequest.getSubjectTokenObj();
+                final Object scopeClaim = subjectToken == null ? null : subjectToken.getClaim(AccessToken.CLAIM_SCOPE_STD);
+                return scopeClaim == null ? null : scopeClaim.toString();
+            case JAG_JWT_BEARER:
+                final AccessToken jagToken = accessTokenRequest.getJagTokenObj();
+                return jagToken == null ? null : jagToken.getScopeStd();
+            default:
+                return null;
+        }
     }
 
     static String flowName(final AccessTokenRequest accessTokenRequest) {
@@ -1704,7 +1727,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
             final AccessTokenResponse response, final Map<String, Set<String>> legacyRoles, final String audience,
             final String requestId) throws java.text.ParseException {
 
-        if (exceedsScopeLength(accessTokenRequest.getScope())) {
+        if (exceedsScopeLength(accessTokenRequest)) {
             throw new ResourceException(ResourceException.BAD_REQUEST,
                     new ResourceError().code(ResourceException.BAD_REQUEST).message(MSG_SCOPE_TOO_LONG));
         }

@@ -717,7 +717,7 @@ its default.
 | `fail_open_max_expires_in` | `300` | Token lifetime cap (seconds) for fail-open tokens |
 | `require_defined_roles` | `true` | AUTHORITATIVE: only issue roles defined in Athenz |
 | `max_candidate_roles` | `64` | Maximum roles per domain sent to the PDP. Larger requests get `400 invalid_scope`. |
-| `max_scope_length` | `32768` | Maximum length of the requested scope, which is also sent to the PDP. Longer requests get `400 invalid_scope`. |
+| `max_scope_length` | `32768` | Maximum length of the requested scope, which is also sent to the PDP, and of the subject token or JAG assertion scope in the exchange flows. Longer requests get `400 invalid_scope`. |
 | `claims_enabled` | `false` | Apply PDP-returned claims |
 | `claims_allowed` | | Allowed claim names or `prefix*` patterns. Required when `claims_enabled=true`; `*` allows any non-reserved name. |
 | `claims_reserved_extra` | | Additional reserved claim names |
