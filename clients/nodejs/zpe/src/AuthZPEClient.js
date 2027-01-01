@@ -163,6 +163,23 @@ class AuthZPEClient {
             return cb(null, AccessCheckStatus.DENY_ROLETOKEN_INVALID);
         }
 
+        // tokens are validated only when they're added to the cache so
+        // we must check the expiration for every request
+        const expiry = Number(rToken.getExpiryTime());
+        if (expiry !== 0 && expiry < Date.now() / 1000) {
+            logger.error(
+                'allowAccess: Authorization denied. Token expired. expiry=' +
+                    expiry +
+                    ' token=' +
+                    rToken.getUnsignedToken()
+            );
+            ZPEUpdater.getRoleTokenCacheMap().del(rToken.getSignedToken());
+            return cb(
+                'ERROR: Role Token is Expired',
+                AccessCheckStatus.DENY_ROLETOKEN_EXPIRED
+            );
+        }
+
         delete params.rToken;
         params.domain = rToken.getDomain();
         params.roles = rToken.getRoles();

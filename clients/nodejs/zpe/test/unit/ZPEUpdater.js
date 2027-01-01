@@ -15,6 +15,7 @@
 
 var ZPEUpdater = require('../../src/ZPEUpdater');
 
+var fs = require('fs');
 var sinon = require('sinon');
 var expect = require('chai').expect;
 var cache = require('memory-cache');
@@ -31,4 +32,22 @@ describe('ZPEUpdater', function () {
     });
 
     it('should test ZPEUpdater', function () {});
+
+    it('should close an open policy directory watcher only once', function () {
+        const watcher = { close: sandbox.spy() };
+        sandbox.stub(fs, 'watch').returns(watcher);
+
+        ZPEUpdater.watchPolicyDir();
+        ZPEUpdater.closeWatcher();
+        ZPEUpdater.closeWatcher();
+
+        expect(watcher.close.callCount).to.equal(1);
+    });
+
+    it('should not throw if the policy directory cannot be watched', function () {
+        sandbox.stub(fs, 'watch').throws(new Error('ENOENT'));
+
+        expect(() => ZPEUpdater.watchPolicyDir()).to.not.throw();
+        expect(() => ZPEUpdater.closeWatcher()).to.not.throw();
+    });
 });

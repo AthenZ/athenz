@@ -16,6 +16,7 @@
 var fs = require('fs');
 
 var AuthZPEClient = require('../../src/AuthZPEClient');
+var ZPEUpdater = require('../../src/ZPEUpdater');
 
 var RoleToken = require('@athenz/auth-core').RoleToken;
 var YBase64 = require('@athenz/auth-core').YBase64;
@@ -364,6 +365,47 @@ describe('AuthZPEClient', function () {
                     'Access denied due to expired RoleToken'
                 );
             }
+        );
+    });
+
+    it('should deny a cached role token once it expires', function () {
+        const now = Math.floor(Date.now() / 1000);
+        const token = new RoleToken(
+            'v=Z1;d=athenz.test;r=users;a=2fff22fa;t=' +
+                now +
+                ';e=' +
+                (now + 60) +
+                ';k=0;s=dummy'
+        );
+        token.sign(privateKeyK0);
+        const signedToken = token.getSignedToken();
+        const results = [];
+        const checkAccess = () =>
+            AuthZPEClient.allowAccess(
+                {
+                    roleToken: signedToken,
+                    resource: 'athenz.test:testresgroup.allow',
+                    action: 'read',
+                },
+                (err, accessCheckStatus) => results.push(accessCheckStatus)
+            );
+
+        const clock = sinon.useFakeTimers(now * 1000);
+        try {
+            checkAccess();
+            expect(ZPEUpdater.getRoleTokenCacheMap().get(signedToken)).to.be.ok;
+            clock.tick(61 * 1000);
+            checkAccess();
+        } finally {
+            clock.restore();
+        }
+
+        expect(results).to.deep.equal([
+            'Access Check was explicitly allowed',
+            'Access denied due to expired RoleToken',
+        ]);
+        expect(ZPEUpdater.getRoleTokenCacheMap().get(signedToken)).to.equal(
+            null
         );
     });
 
