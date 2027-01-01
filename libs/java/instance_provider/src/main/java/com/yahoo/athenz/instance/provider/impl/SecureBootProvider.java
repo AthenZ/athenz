@@ -178,7 +178,7 @@ public class SecureBootProvider implements InstanceProvider {
         // all checks passed so carry over any cert signer attributes set by the
         // attribute validator before replacing the request attributes
 
-        final Map<String, String> certSignerAttrs = InstanceUtils.extractCertSignerAttributes(instanceAttributes);
+        final Map<String, String> certSignerAttrs = InstanceUtils.extractCertSignerAttributes(confirmation.getAttributes());
 
         Map<String, String> attributes = new HashMap<>();
         attributes.put(InstanceProvider.ZTS_CERT_SSH, "true");
