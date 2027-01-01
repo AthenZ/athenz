@@ -74,7 +74,7 @@ public class ExternalPdpTokenProcessorTest {
         ExternalPdpConfig.PROP_FAIL_OPEN_MAX_EXPIRES_IN, ExternalPdpConfig.PROP_REQUIRE_DEFINED_ROLES,
         ExternalPdpConfig.PROP_MAX_CANDIDATE_ROLES, ExternalPdpConfig.PROP_CLAIMS_ENABLED,
         ExternalPdpConfig.PROP_CLAIMS_ALLOWED, ExternalPdpConfig.PROP_CLAIMS_STRICT,
-        ExternalPdpConfig.PROP_AUDIT_QUEUE_SIZE
+        ExternalPdpConfig.PROP_AUDIT_QUEUE_SIZE, ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH
     };
 
     /** Scriptable in-memory decision point. */
@@ -719,6 +719,58 @@ public class ExternalPdpTokenProcessorTest {
         assertTrue(metrics.stream().noneMatch(metric -> metric.endsWith("_error_400")));
         assertTrue(metrics.contains(ExternalPdpTokenProcessor.METRIC_AUDIT_DIFF
                 + "[flow, access_token, outcome, target_reject]"));
+    }
+
+    @Test
+    public void testFailOpenDeadlineExcludesRequestProcessing() throws Exception {
+        enable(ExternalPdpMode.FILTER, ExternalPdpConfig.PROP_FAIL_OPEN, "true",
+                ExternalPdpConfig.PROP_TIMEOUT_MS, "200");
+        pdp.handler = FakePdp.deny(Set.of("coretech:role.readers"), true, null);
+        AccessTokenRequest request = new AccessTokenRequest(scopeBody("coretech:role.readers"),
+                zts.tokenConfigOptions);
+        ExternalPdpTokenProcessor.PdpRequest pr = new ExternalPdpTokenProcessor.PdpRequest("access_token");
+
+        // request processing that outlasts the pdp timeout must not be
+        // reported as a slow pdp and fail open past the pdp deny
+        Thread.sleep(300);
+        assertEquals(status(() -> processor.processFlow(context(user(), "coretech"), user(), request,
+                "user_domain", "api", pr)), ResourceException.FORBIDDEN);
+        assertNull(pr.errorCode);
+        assertEquals(pdp.requests.size(), 1);
+    }
+
+    @Test
+    public void testScopeLengthLimit() {
+        enable(ExternalPdpMode.FILTER, ExternalPdpConfig.PROP_FAIL_OPEN, "true",
+                ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH, "30");
+        pdp.handler = request -> {
+            throw new ExternalPdpException(ExternalPdpException.Code.TIMEOUT, "slow");
+        };
+        assertNotNull(post(user(), scopeBody("coretech:role.readers")).getAccess_token());
+        assertEquals(pdp.requests.size(), 1);
+
+        // an oversized scope is rejected before it can reach the pdp or the fail-open path
+        final String longScope = "coretech:role.readers coretech:role.x0000001";
+        assertEquals(status(() -> post(user(), scopeBody(longScope))), ResourceException.BAD_REQUEST);
+        Principal coretechClient = SimplePrincipal.create("coretech", "api", "creds", 0, null);
+        assertEquals(status(() -> processor.process(context(coretechClient, "coretech"), coretechClient,
+                jagIssueRequest(longScope), "coretech", "api")), ResourceException.BAD_REQUEST);
+        assertEquals(pdp.requests.size(), 1);
+
+        processor.close();
+        enable(ExternalPdpMode.AUTHORITATIVE, ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH, "30");
+        pdp.handler = FakePdp::permitAll;
+        assertEquals(status(() -> post(user(), scopeBody(longScope))), ResourceException.BAD_REQUEST);
+        assertEquals(pdp.requests.size(), 1);
+
+        // AUDIT of either target reports the rejection without calling the pdp
+        for (String target : new String[] { "FILTER", "AUTHORITATIVE" }) {
+            processor.close();
+            enable(ExternalPdpMode.AUDIT, ExternalPdpConfig.PROP_AUDIT_TARGET, target,
+                    ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH, "30");
+            assertNotNull(post(user(), scopeBody(longScope)).getAccess_token());
+            assertEquals(pdp.requests.size(), 1);
+        }
     }
 
     @Test
@@ -1563,7 +1615,7 @@ public class ExternalPdpTokenProcessorTest {
 
     @Test
     public void testOutcomeForException() {
-        ExternalPdpTokenProcessor.PdpRequest pr = new ExternalPdpTokenProcessor.PdpRequest("flow", 0);
+        ExternalPdpTokenProcessor.PdpRequest pr = new ExternalPdpTokenProcessor.PdpRequest("flow");
         assertEquals(ExternalPdpTokenProcessor.outcomeForException(new IllegalStateException(), pr), "error");
         assertEquals(ExternalPdpTokenProcessor.outcomeForException(new ResourceException(403), pr), "deny");
         assertEquals(ExternalPdpTokenProcessor.outcomeForException(new ResourceException(400), pr), "rejected");

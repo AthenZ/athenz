@@ -35,7 +35,8 @@ public class ExternalPdpConfigTest {
         ExternalPdpConfig.PROP_FAIL_OPEN_MAX_EXPIRES_IN, ExternalPdpConfig.PROP_REQUIRE_DEFINED_ROLES,
         ExternalPdpConfig.PROP_MAX_CANDIDATE_ROLES, ExternalPdpConfig.PROP_CLAIMS_ENABLED,
         ExternalPdpConfig.PROP_CLAIMS_ALLOWED, ExternalPdpConfig.PROP_CLAIMS_RESERVED_EXTRA,
-        ExternalPdpConfig.PROP_CLAIMS_MAX_BYTES, ExternalPdpConfig.PROP_CLAIMS_STRICT
+        ExternalPdpConfig.PROP_CLAIMS_MAX_BYTES, ExternalPdpConfig.PROP_CLAIMS_STRICT,
+        ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH
     };
 
     static void clearProperties() {
@@ -79,6 +80,7 @@ public class ExternalPdpConfigTest {
         assertEquals(config.getFailOpenMaxExpiresIn(), 300);
         assertTrue(config.isRequireDefinedRoles());
         assertEquals(config.getMaxCandidateRoles(), 64);
+        assertEquals(config.getMaxScopeLength(), 32768);
         assertFalse(config.isClaimsEnabled());
         assertTrue(config.getClaimsAllowed().isEmpty());
         assertTrue(config.getClaimsReservedExtra().isEmpty());
@@ -99,6 +101,7 @@ public class ExternalPdpConfigTest {
         System.setProperty(ExternalPdpConfig.PROP_FAIL_OPEN_MAX_EXPIRES_IN, "60");
         System.setProperty(ExternalPdpConfig.PROP_REQUIRE_DEFINED_ROLES, "false");
         System.setProperty(ExternalPdpConfig.PROP_MAX_CANDIDATE_ROLES, "5");
+        System.setProperty(ExternalPdpConfig.PROP_MAX_SCOPE_LENGTH, "1024");
         System.setProperty(ExternalPdpConfig.PROP_CLAIMS_ENABLED, "true");
         System.setProperty(ExternalPdpConfig.PROP_CLAIMS_ALLOWED, "pdp_*,tier");
         System.setProperty(ExternalPdpConfig.PROP_CLAIMS_RESERVED_EXTRA, "org");
@@ -117,6 +120,7 @@ public class ExternalPdpConfigTest {
         assertEquals(config.getFailOpenMaxExpiresIn(), 60);
         assertFalse(config.isRequireDefinedRoles());
         assertEquals(config.getMaxCandidateRoles(), 5);
+        assertEquals(config.getMaxScopeLength(), 1024);
         assertTrue(config.isClaimsEnabled());
         assertEquals(config.getClaimsAllowed(), List.of("pdp_*", "tier"));
         assertEquals(config.getClaimsReservedExtra(), Set.of("org"));

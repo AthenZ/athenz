@@ -42,6 +42,7 @@ public final class ExternalPdpConfig {
     public static final String PROP_FAIL_OPEN_MAX_EXPIRES_IN = PROP_PREFIX + "fail_open_max_expires_in";
     public static final String PROP_REQUIRE_DEFINED_ROLES = PROP_PREFIX + "require_defined_roles";
     public static final String PROP_MAX_CANDIDATE_ROLES = PROP_PREFIX + "max_candidate_roles";
+    public static final String PROP_MAX_SCOPE_LENGTH = PROP_PREFIX + "max_scope_length";
     public static final String PROP_CLAIMS_ENABLED = PROP_PREFIX + "claims_enabled";
     public static final String PROP_CLAIMS_ALLOWED = PROP_PREFIX + "claims_allowed";
     public static final String PROP_CLAIMS_RESERVED_EXTRA = PROP_PREFIX + "claims_reserved_extra";
@@ -59,6 +60,7 @@ public final class ExternalPdpConfig {
     private final int failOpenMaxExpiresIn;
     private final boolean requireDefinedRoles;
     private final int maxCandidateRoles;
+    private final int maxScopeLength;
     private final boolean claimsEnabled;
     private final List<String> claimsAllowed;
     private final Set<String> claimsReservedExtra;
@@ -83,6 +85,7 @@ public final class ExternalPdpConfig {
         failOpenMaxExpiresIn = parsePositiveInt(PROP_FAIL_OPEN_MAX_EXPIRES_IN, 300);
         requireDefinedRoles = parseBoolean(PROP_REQUIRE_DEFINED_ROLES, true);
         maxCandidateRoles = parsePositiveInt(PROP_MAX_CANDIDATE_ROLES, 64);
+        maxScopeLength = parsePositiveInt(PROP_MAX_SCOPE_LENGTH, 32768);
         claimsEnabled = parseBoolean(PROP_CLAIMS_ENABLED, false);
         claimsAllowed = Collections.unmodifiableList(parseList(propertyValue(PROP_CLAIMS_ALLOWED, "")));
         if (claimsEnabled && claimsAllowed.isEmpty()) {
@@ -216,6 +219,10 @@ public final class ExternalPdpConfig {
 
     public int getMaxCandidateRoles() {
         return maxCandidateRoles;
+    }
+
+    public int getMaxScopeLength() {
+        return maxScopeLength;
     }
 
     public boolean isClaimsEnabled() {
