@@ -386,7 +386,7 @@ enforce. Before switching:
    |---|---|
    | `pdp_broader` | AUTHORITATIVE would issue *more* roles than RBAC does today. This is common for domain-wide scopes (`scope=sports:domain`), where every role defined in the domain becomes a candidate. |
    | `pdp_mismatch` | Both added and removed roles. |
-   | `target_reject` | AUTHORITATIVE would reject the request before calling the PDP. For example, a domain-wide scope with `require_defined_roles=false`, or more than `max_candidate_roles` candidates. |
+   | `target_reject` | AUTHORITATIVE would reject the request before calling the PDP. For example, a domain-wide scope with `require_defined_roles=false`, more than `max_candidate_roles` candidates, or a scope longer than `max_scope_length`. |
 
    Treat every `pdp_broader` outcome as a possible privilege escalation and confirm
    it's intended.
@@ -658,6 +658,7 @@ The PDP can't override a claim ZTS sets itself.
 | Invalid PDP response or PDP implementation error | Logged and counted | `503` | `503` |
 | Role certificate, role token, role-bearing ID token or external credentials request | Served, and counted | `403` | `403` |
 | More than `max_candidate_roles` candidate roles in a domain | No effect | `400 invalid_scope` | `400 invalid_scope` |
+| Scope longer than `max_scope_length` | No effect | `400 invalid_scope` | `400 invalid_scope` |
 | Domain-wide scope with `require_defined_roles=false` | No effect | n/a | `400 invalid_scope` |
 
 `403` responses use the same messages as the RBAC path, so policy details don't leak
@@ -709,13 +710,14 @@ its default.
 | `audit_target` | `FILTER` | Mode simulated by `AUDIT`: `FILTER` or `AUTHORITATIVE` |
 | `endpoint` | | `https://host[:port][/base-path]` or `class://fully.qualified.ClassName`. Required unless `DISABLED`. |
 | `flows` | `access_token,token_exchange,jag` | Flows routed through the PDP. Other flows stay on RBAC. |
-| `timeout_ms` | `500` | Deadline for the PDP interaction per token request. Also used as the HTTPS connect and read timeout, and as the total time for one HTTPS request, after which the request is aborted. |
+| `timeout_ms` | `500` | Deadline for the PDP interaction, started when ZTS calls the PDP. Also used as the HTTPS connect and read timeout, and as the total time for one HTTPS request, after which the request is aborted. |
 | `max_concurrency` | `64` | Maximum concurrent PDP calls, which is also the HTTPS connection pool size |
 | `audit_queue_size` | `1000` | Pending AUDIT evaluations before new ones are dropped |
 | `fail_open` | `false` | FILTER only: issue the RBAC result when the PDP times out or is unavailable |
 | `fail_open_max_expires_in` | `300` | Token lifetime cap (seconds) for fail-open tokens |
 | `require_defined_roles` | `true` | AUTHORITATIVE: only issue roles defined in Athenz |
 | `max_candidate_roles` | `64` | Maximum roles per domain sent to the PDP. Larger requests get `400 invalid_scope`. |
+| `max_scope_length` | `32768` | Maximum length of the requested scope, which is also sent to the PDP, and of the subject token, JAG assertion and actor token scopes in the exchange flows. Longer requests get `400 invalid_scope`. |
 | `claims_enabled` | `false` | Apply PDP-returned claims |
 | `claims_allowed` | | Allowed claim names or `prefix*` patterns. Required when `claims_enabled=true`; `*` allows any non-reserved name. |
 | `claims_reserved_extra` | | Additional reserved claim names |
@@ -755,7 +757,7 @@ its default.
 | Every request returns `503` | Decision-log `error_code`. `TIMEOUT` means raise `timeout_ms` or speed up the PDP. `UNAVAILABLE` means the PDP can't be reached or `max_concurrency` was reached. `INVALID_RESPONSE` means the PDP returned the wrong number of results, a `null` result, or a non-200 status. |
 | Role certificate, role token, role ID token or external credentials clients get `403` | Expected in FILTER and AUTHORITATIVE. Move them to access tokens. Use AUDIT and `zts_ext_pdp_role_credential_request` to find them in advance. |
 | A role is missing from the token | Decision-log `permitted_roles` and `reasons`. In AUTHORITATIVE, also check `undefined_roles` (the role isn't defined and `require_defined_roles=true`). |
-| `400 invalid_scope` in AUTHORITATIVE | The request used a domain-wide scope with `require_defined_roles=false`, or exceeded `max_candidate_roles`. |
+| `400 invalid_scope` in AUTHORITATIVE | The request used a domain-wide scope with `require_defined_roles=false`, or exceeded `max_candidate_roles` or `max_scope_length`. |
 | Claims missing from the token | `claims_enabled`, decision-log `claims_rejected`, `claims_allowed` and the reserved-name list. |
 | AUDIT shows `audit_dropped` | The PDP is slower than the request rate. Raise `audit_queue_size` or speed up the PDP. Token issuance is unaffected. |
 

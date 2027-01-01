@@ -122,6 +122,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
     static final String DIFF_TARGET_REJECT = "target_reject";
 
     static final String MSG_TOO_MANY_CANDIDATES = "invalid_scope: too many roles for external policy evaluation";
+    static final String MSG_SCOPE_TOO_LONG = "invalid_scope: scope too long for external policy evaluation";
 
     static final String EXCHANGE_IMPERSONATION = "impersonation";
     static final String EXCHANGE_DELEGATION = "delegation";
@@ -451,7 +452,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
             return processAudit(ctx, principal, accessTokenRequest, principalDomain, caller);
         }
 
-        final PdpRequest pr = new PdpRequest(flowName(accessTokenRequest), manager.newDeadline());
+        final PdpRequest pr = new PdpRequest(flowName(accessTokenRequest));
         try {
             AccessTokenResponse response = processFlow(ctx, principal, accessTokenRequest, principalDomain,
                     caller, pr);
@@ -468,6 +469,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
     AccessTokenResponse processFlow(final ResourceContext ctx, final Principal principal,
             final AccessTokenRequest accessTokenRequest, final String principalDomain, final String caller,
             final PdpRequest pr) {
+        checkScopeLength(accessTokenRequest, caller, principalDomain);
         switch (accessTokenRequest.getRequestType()) {
             case ACCESS_TOKEN_EXCHANGE:
                 TokenIssuancePolicy.disallowAuthorizedServicePrincipal(principal.getAuthorizedService(), "token exchange",
@@ -483,6 +485,40 @@ public class ExternalPdpTokenProcessor implements Closeable {
             default:
                 return processStandard(ctx, principal, accessTokenRequest, principalDomain, caller, pr);
         }
+    }
+
+    void checkScopeLength(final AccessTokenRequest accessTokenRequest, final String caller,
+            final String principalDomain) {
+        if (exceedsScopeLength(accessTokenRequest)) {
+            throw requestError(MSG_SCOPE_TOO_LONG, caller, ZTSConsts.ZTS_UNKNOWN_DOMAIN, principalDomain);
+        }
+    }
+
+    // bound every scope the flows parse or forward to the pdp: the request scope
+    // and, for every token in the request, the raw scope claim forwarded in the
+    // request context plus, for an access token (the jag assertion), the scope
+    // the flows parse, which is built from the scp claim if scope is absent
+
+    boolean exceedsScopeLength(final AccessTokenRequest accessTokenRequest) {
+        return exceedsScopeLength(accessTokenRequest.getScope())
+                || exceedsTokenScopeLength(accessTokenRequest.getSubjectTokenObj())
+                || exceedsTokenScopeLength(accessTokenRequest.getActorTokenObj())
+                || exceedsTokenScopeLength(accessTokenRequest.getJagTokenObj());
+    }
+
+    boolean exceedsScopeLength(final String scope) {
+        return scope != null && scope.length() > config.getMaxScopeLength();
+    }
+
+    boolean exceedsTokenScopeLength(final OAuth2Token token) {
+        if (token == null) {
+            return false;
+        }
+        final Object scopeClaim = token.getClaim(AccessToken.CLAIM_SCOPE_STD);
+        if (scopeClaim != null && exceedsScopeLength(scopeClaim.toString())) {
+            return true;
+        }
+        return token instanceof AccessToken accessToken && exceedsScopeLength(accessToken.getScopeStd());
     }
 
     static String flowName(final AccessTokenRequest accessTokenRequest) {
@@ -518,7 +554,6 @@ public class ExternalPdpTokenProcessor implements Closeable {
     static final class PdpRequest {
         final String requestId = UUID.randomUUID().toString();
         final String flow;
-        final long deadline;
         final long startNanos = System.nanoTime();
         ExternalPdpEvaluation evaluation;
         ExternalPdpDecision decision;
@@ -529,9 +564,8 @@ public class ExternalPdpTokenProcessor implements Closeable {
         ExternalPdpException.Code errorCode;
         String outcome;
 
-        PdpRequest(final String flow, long deadline) {
+        PdpRequest(final String flow) {
             this.flow = flow;
-            this.deadline = deadline;
         }
 
         int candidateCount() {
@@ -639,7 +673,9 @@ public class ExternalPdpTokenProcessor implements Closeable {
         }
         final Object timer = services.metric.startTiming(METRIC_EVAL_LATENCY, domainName, principalDomain);
         try {
-            EvaluationsResponse response = manager.evaluations(evaluation.toRequest(), pr.deadline);
+            // the deadline covers only the pdp call so the time spent processing
+            // the request can never be reported as a slow pdp and fail open
+            EvaluationsResponse response = manager.evaluations(evaluation.toRequest(), manager.newDeadline());
             pr.decision = evaluation.decide(response);
         } catch (ExternalPdpException ex) {
             pr.errorCode = ex.getCode();
@@ -1655,7 +1691,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
             final String audience = getRequestDomainName(ctx);
             final Map<String, Set<String>> legacyRoles = response == null ? new TreeMap<>()
                     : issuedRoles(response.getAccess_token(), audience);
-            final PdpRequest pr = new PdpRequest(flow, manager.newDeadline());
+            final PdpRequest pr = new PdpRequest(flow);
             try {
                 if (authoritativeSimulator == null) {
                     pr.evaluation = filterShadowEvaluation(ctx, principal, accessTokenRequest, principalDomain,
@@ -1692,6 +1728,10 @@ public class ExternalPdpTokenProcessor implements Closeable {
             final AccessTokenResponse response, final Map<String, Set<String>> legacyRoles, final String audience,
             final String requestId) throws java.text.ParseException {
 
+        if (exceedsScopeLength(accessTokenRequest)) {
+            throw new ResourceException(ResourceException.BAD_REQUEST,
+                    new ResourceError().code(ResourceException.BAD_REQUEST).message(MSG_SCOPE_TOO_LONG));
+        }
         final Map<String, Set<String>> candidates = response == null
                 ? requestedRoles(accessTokenRequest, principalDomain) : legacyRoles;
         final String subjectName = response == null ? shadowSubjectName(accessTokenRequest, principal)

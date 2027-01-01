@@ -108,6 +108,16 @@ An attribute is omitted when the attestation data doesn't provide a verified
 value. For example, the region isn't available when a Lambda function or an ECS
 task authenticates with STS credentials only.
 
+`InstanceK8SProvider`, `InstanceCodeSigningProvider` and `SecureBootProvider`
+don't set any attributes themselves, but they forward the attributes set by
+their pluggable validators. A `KubernetesDistributionValidator` (K8S provider)
+or `AttrValidator` (code signing and secure boot providers) implementation can
+call
+`InstanceUtils.setCertSignerAttribute` on the confirmation object it is given.
+The provider keeps these attributes when it builds the attributes it returns,
+and returns them only after all of its validation checks have passed. The same
+guidelines apply: only set values the validator has verified.
+
 ## Configuration
 ----------------
 

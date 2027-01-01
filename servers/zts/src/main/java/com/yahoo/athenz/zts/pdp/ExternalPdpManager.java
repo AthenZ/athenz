@@ -145,7 +145,7 @@ public class ExternalPdpManager implements Closeable {
     }
 
     /**
-     * @return deadline (System.nanoTime based) for a new token request
+     * @return deadline (System.nanoTime based) for a pdp call started now
      */
     public long newDeadline() {
         return System.nanoTime() + timeoutNanos;
@@ -154,7 +154,7 @@ public class ExternalPdpManager implements Closeable {
     /**
      * Execute a batch evaluation and verify the result count and elements.
      * @param request batch request
-     * @param deadline request deadline from {@link #newDeadline()}
+     * @param deadline call deadline from {@link #newDeadline()}
      * @return validated batch response
      * @throws ExternalPdpException on failure, timeout, saturation or invalid response
      */

@@ -30,6 +30,7 @@ import java.nio.file.Files;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.interfaces.ECPublicKey;
+import java.util.Map;
 import java.util.Objects;
 
 import static com.yahoo.athenz.instance.provider.impl.IdTokenTestsHelper.*;
@@ -314,6 +315,51 @@ public class InstanceCodeSigningProviderTest {
         System.clearProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_OIDC_PROVIDER_OPENID_CONFIG_URI);
         System.clearProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_ATTESTATION_EXPECTED_AUDIENCE);
         System.clearProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_ATTR_VALIDATOR_FACTORY_CLASS);
+        System.setProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_OIDC_PROVIDER_JWKS_URI, jwksUri);
+    }
+
+    @Test
+    public void testConfirmInstanceCertSignerAttributes() throws IOException, ProviderResourceException {
+
+        File configFile = new File("./src/test/resources/codesigning-openid.json");
+        File jwksUriFile = new File("./src/test/resources/codesigning-jwks.json");
+        String jwksUri = createOpenIdConfigFile(configFile, jwksUriFile, true);
+
+        System.setProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_OIDC_PROVIDER_JWKS_URI, jwksUri);
+
+        InstanceCodeSigningProvider provider = new InstanceCodeSigningProvider();
+        System.setProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_OIDC_PROVIDER_OPENID_CONFIG_URI,
+                "file://" + configFile.getCanonicalPath());
+        System.setProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_ATTESTATION_EXPECTED_AUDIENCE,
+                "https://zts.athenz.io");
+        IdToken sampleToken = new IdToken();
+        PrivateKey privateKey = Crypto.loadPrivateKey(ecPrivateKey);
+        long now = System.currentTimeMillis() / 1000;
+        sampleToken.setExpiryTime(now + 3600);
+        sampleToken.setIssueTime(now);
+        sampleToken.setAudience("https://zts.athenz.io");
+        sampleToken.setSubject("athenz.api");
+        String testToken = sampleToken.getSignedToken(privateKey, "eckey1", "ES256");
+        InstanceConfirmation confirmation = new InstanceConfirmation();
+        confirmation.setAttestationData("{\"identityToken\": \"" + testToken + "\"}");
+
+        provider.initialize("provider", "com.yahoo.athenz.instance.provider.impl.InstanceCodeSigningProvider", null, null);
+        provider.attrValidator = instanceConfirmation -> {
+            InstanceUtils.setCertSignerAttribute(instanceConfirmation, "repository", "athenz/athenz");
+            return true;
+        };
+        confirmation.setDomain("athenz");
+        confirmation.setService("api");
+        provider.confirmInstance(confirmation);
+        assertEquals(confirmation.getAttributes().size(), 4);
+        assertEquals(confirmation.getAttributes().get(InstanceProvider.ZTS_CERT_USAGE), "codeSigning");
+        assertEquals(InstanceUtils.extractCertSignerAttributes(confirmation.getAttributes()),
+                Map.of("repository", "athenz/athenz"));
+
+        provider.close();
+        removeOpenIdConfigFile(configFile, jwksUriFile);
+        System.clearProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_OIDC_PROVIDER_OPENID_CONFIG_URI);
+        System.clearProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_ATTESTATION_EXPECTED_AUDIENCE);
         System.setProperty(InstanceCodeSigningProvider.ZTS_PROP_CODE_SIGNING_OIDC_PROVIDER_JWKS_URI, jwksUri);
     }
 }

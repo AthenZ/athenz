@@ -635,6 +635,15 @@ candidates in AUTHORITATIVE mode. ZTS uses the roles defined in the domain inste
   return `400 invalid_scope` instead of issuing a partial token silently. Without the
   bound in FILTER, a caller could make the evaluation slow on purpose to reach the
   fail-open path.
+- `athenz.zts.external_pdp.max_scope_length` (default 32768) bounds the length of the
+  requested scope, which is also sent to the PDP as context. It applies in the same modes
+  as `max_candidate_roles` and returns `400 invalid_scope`. It is checked before the scope
+  is parsed, because `max_candidate_roles` counts only the candidate roles and not the
+  undefined or unknown role names in the scope. The limit also applies to every scope
+  taken from the tokens in the request, because the exchange flows parse them (and use
+  them when the request omits the scope) and the request context forwards them to the
+  PDP: the `scope` claim of the subject, actor and JAG tokens, and the JAG scope the
+  flow parses, which is built from the `scp` claim when `scope` is absent.
 
 This keeps the contract to Access Evaluation(s) only (section 5.2).
 
@@ -803,7 +812,9 @@ ZTS never lets the PDP change a claim ZTS computes itself. Claims are additive o
 - All PDP calls (class and HTTPS) run on a dedicated bounded executor
   (`athenz.zts.external_pdp.max_concurrency`, default 64) with a bounded queue.
 - The request thread waits at most `athenz.zts.external_pdp.timeout_ms` (default 500)
-  for the PDP interaction.
+  for the PDP interaction. The deadline starts when the PDP call is made, not when the
+  token request arrives, so time ZTS spends parsing the request and looking up roles is
+  never reported as a PDP `TIMEOUT` and can't reach the fail-open path.
 - Executor saturation is reported immediately as `UNAVAILABLE` instead of queuing.
 - HTTPS connect and read timeouts default to the overall deadline, so threads aren't
   left behind.
@@ -926,7 +937,7 @@ All properties are commented out in `zts.properties`. Nothing changes until `mod
 # Flows routed through the PDP (default: all v1 flows)
 #athenz.zts.external_pdp.flows=access_token,token_exchange,jag
 
-# Overall deadline for the PDP interaction per token request
+# Overall deadline for the PDP interaction, started when the PDP is called
 #athenz.zts.external_pdp.timeout_ms=500
 #athenz.zts.external_pdp.max_concurrency=64
 #athenz.zts.external_pdp.audit_queue_size=1000
@@ -940,6 +951,10 @@ All properties are commented out in `zts.properties`. Nothing changes until `mod
 
 # FILTER and AUTHORITATIVE: maximum candidate roles per domain
 #athenz.zts.external_pdp.max_candidate_roles=64
+
+# FILTER and AUTHORITATIVE: maximum length of the requested scope and of the
+# subject token, JAG assertion and actor token scopes
+#athenz.zts.external_pdp.max_scope_length=32768
 
 # Additional claims (claims_allowed is required when claims are enabled)
 #athenz.zts.external_pdp.claims_enabled=false
