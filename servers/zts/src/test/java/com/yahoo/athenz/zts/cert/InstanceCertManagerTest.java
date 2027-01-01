@@ -1454,7 +1454,7 @@ public class InstanceCertManagerTest {
         InstanceCertManager instanceCertManager = new InstanceCertManager(null, null, null, new DynamicConfigBoolean(true));
         instanceCertManager.setSSHSigner(null);
 
-        assertNull(instanceCertManager.generateSSHCertificates(null, null, null));
+        assertNull(instanceCertManager.generateSSHCertificates(null, null, null, null));
 
         SSHSigner signer = Mockito.mock(SSHSigner.class);
 
@@ -1465,7 +1465,7 @@ public class InstanceCertManagerTest {
         when(signer.generateCertificate(principal, certRequest, null, null, null)).thenReturn(certs);
         instanceCertManager.setSSHSigner(signer);
 
-        assertEquals(certs, instanceCertManager.generateSSHCertificates(principal, certRequest, null));
+        assertEquals(certs, instanceCertManager.generateSSHCertificates(principal, certRequest, null, null));
         instanceCertManager.shutdown();
     }
 
@@ -1485,7 +1485,7 @@ public class InstanceCertManagerTest {
         instanceCertManager.setSSHSigner(signer);
 
         try {
-            instanceCertManager.generateSSHCertificates(principal, certRequest, null);
+            instanceCertManager.generateSSHCertificates(principal, certRequest, null, null);
             fail();
         } catch (ResourceException ex) {
             assertTrue(ex.getMessage().contains("Invalid request"));
@@ -1554,7 +1554,7 @@ public class InstanceCertManagerTest {
         // no exceptions here since with empty factory class
         // we're not going to process any ssh certs
 
-        assertNull(manager.generateSSHCertificates(null, null, null));
+        assertNull(manager.generateSSHCertificates(null, null, null, null));
         System.clearProperty(ZTSConsts.ZTS_PROP_SSH_RECORD_STORE_FACTORY_CLASS);
     }
 
@@ -2063,7 +2063,7 @@ public class InstanceCertManagerTest {
         when(sshSigner.generateCertificate(any(), any(), any(), any(), any())).thenReturn(sshCertificates);
         instanceManager.setSSHSigner(sshSigner);
 
-        assertEquals(instanceManager.generateSSHCertificates(principal, certRequest, null), sshCertificates);
+        assertEquals(instanceManager.generateSSHCertificates(principal, certRequest, null, null), sshCertificates);
         instanceManager.shutdown();
     }
 

@@ -161,6 +161,7 @@ public class ZTSImpl implements ZTSHandler {
     protected Set<String> validUserX509CertSignerKeyIds = null;
     protected Set<String> validExternalMemberX509CertSignerKeyIds = null;
     protected Set<String> validServiceX509CertSignerKeyIds = null;
+    protected Set<String> validSshCertSignerKeyIds = null;
     protected Set<String> validCertSubjectOrgValues = null;
     protected Set<String> validCertSubjectOrgUnitValues = null;
     protected List<String> validateServiceSkipDomains;
@@ -755,6 +756,13 @@ public class ZTSImpl implements ZTSHandler {
             validServiceX509CertSignerKeyIds = new HashSet<>(Arrays.asList(svcCertSignerKeyIdList.split(",")));
         } else {
             validServiceX509CertSignerKeyIds = Collections.emptySet();
+        }
+
+        final String sshCertSignerKeyIdList = System.getProperty(ZTSConsts.ZTS_PROP_SSH_CERT_SIGNER_KEY_ID_LIST);
+        if (sshCertSignerKeyIdList != null) {
+            validSshCertSignerKeyIds = new HashSet<>(Arrays.asList(sshCertSignerKeyIdList.split(",")));
+        } else {
+            validSshCertSignerKeyIds = Collections.emptySet();
         }
 
         userDomain = System.getProperty(ServerCommonConsts.PROP_USER_DOMAIN, ZTSConsts.ATHENZ_USER_DOMAIN);
@@ -5535,7 +5543,8 @@ public class ZTSImpl implements ZTSHandler {
             SSHCertRecord certRecord = generateSSHCertRecord(ctx, cn, certReqInstanceId, instancePrivateIp);
             instanceCertManager.generateSSHIdentity(null, identity, info.getHostname(), info.getSsh(),
                     info.getSshCertRequest(), certRecord, ZTSConsts.ZTS_SSH_HOST, false, attestedSshCertPrincipalSet,
-                    getServiceSshKeySignerId(domainData, serviceIdentity, info.getSshCertSignerKeyId()));
+                    getServiceSshKeySignerId(domainData, serviceIdentity,
+                            validateSshCertSignerKeyId(info.getSshCertSignerKeyId())));
             metric.stopTiming(timerSSHCertMetric, null, principalDomain);
         }
 
@@ -6147,7 +6156,7 @@ public class ZTSImpl implements ZTSHandler {
             identity = processProviderX509RefreshRequest(ctx, domainData, principal, domain, service,
                     provider, instanceId, info, cert, serviceIdentity, caller);
         } else {
-            identity = processProviderSSHRefreshRequest(domainData, principal, domain, provider, instanceId,
+            identity = processProviderSSHRefreshRequest(ctx, domainData, principal, domain, provider, instanceId,
                     sshCsr, info, serviceIdentity, caller);
         }
 
@@ -6344,7 +6353,8 @@ public class ZTSImpl implements ZTSHandler {
                     instancePrivateIp);
             instanceCertManager.generateSSHIdentity(null, identity, info.getHostname(), info.getSsh(),
                     info.getSshCertRequest(), certRecord, ZTSConsts.ZTS_SSH_HOST, true, attestedSshCertPrincipalSet,
-                    getServiceSshKeySignerId(domainData, serviceIdentity, info.getSshCertSignerKeyId()));
+                    getServiceSshKeySignerId(domainData, serviceIdentity,
+                            validateSshCertSignerKeyId(info.getSshCertSignerKeyId())));
             metric.stopTiming(timerSSHCertMetric, null, principalDomain);
         }
 
@@ -6419,8 +6429,8 @@ public class ZTSImpl implements ZTSHandler {
         return ((value1 == null && value2 != null) || (value1 != null && !value1.equals(value2)));
     }
 
-    InstanceIdentity processProviderSSHRefreshRequest(DomainData domainData, final Principal principal,
-            final String domain, final String provider, final String instanceId, final String sshCsr,
+    InstanceIdentity processProviderSSHRefreshRequest(ResourceContext ctx, DomainData domainData,
+            final Principal principal, final String domain, final String provider, final String instanceId, final String sshCsr,
             InstanceRefreshInformation info, com.yahoo.athenz.zms.ServiceIdentity serviceIdentity,
             final String caller) {
 
@@ -6433,7 +6443,9 @@ public class ZTSImpl implements ZTSHandler {
         Object timerSSHCertMetric = metric.startTiming("certsignssh_timing", null, principalDomain);
         if (!instanceCertManager.generateSSHIdentity(principal, identity, null, sshCsr, info.getSshCertRequest(),
                 null, ZTSConsts.ZTS_SSH_USER, true, Collections.emptySet(),
-                getServiceSshKeySignerId(domainData, serviceIdentity, info.getSshCertSignerKeyId()))) {
+                getServiceSshKeySignerId(domainData, serviceIdentity,
+                        validateSshCertSignerKeyId(info.getSshCertSignerKeyId())),
+                ServletRequestUtil.getRemoteAddress(ctx.request()))) {
             throw serverError("unable to generate ssh identity", caller, domain, principalDomain);
         }
         metric.stopTiming(timerSSHCertMetric, null, principalDomain);
@@ -6853,7 +6865,8 @@ public class ZTSImpl implements ZTSHandler {
         SSHCertificates certs;
         try {
             final String signerKeyId = getPrincipalDomainSignerKeyId(null, domainName, principal.getName(), null, false);
-            certs = instanceCertManager.generateSSHCertificates(principal, certRequest, signerKeyId);
+            certs = instanceCertManager.generateSSHCertificates(principal, certRequest, signerKeyId,
+                    ServletRequestUtil.getRemoteAddress(ctx.request()));
         } catch (ResourceException ex) {
             throw error(ex.getCode(), ex.getMessage(), caller, domainName, principalDomain);
         }
@@ -7717,6 +7730,30 @@ public class ZTSImpl implements ZTSHandler {
         }
 
         LOGGER.error("Unknown signer key id: '{}' in the certificate request", signerKeyId);
+        return null;
+    }
+
+    String validateSshCertSignerKeyId(final String signerKeyId) {
+
+        // without a configured list the requested key id is returned as is
+        // unless the ssh signer selects its ca key based on this value, in
+        // which case the client must not be able to choose the key
+
+        if (validSshCertSignerKeyIds.isEmpty() && !instanceCertManager.isSSHCertRequestDataRequired()) {
+            return signerKeyId;
+        }
+
+        if (StringUtil.isEmpty(signerKeyId)) {
+            return null;
+        }
+
+        // if the key id is not allowed, then return null
+
+        if (validSshCertSignerKeyIds.contains(signerKeyId)) {
+            return signerKeyId;
+        }
+
+        LOGGER.error("Unknown ssh signer key id: '{}' in the certificate request", signerKeyId);
         return null;
     }
 

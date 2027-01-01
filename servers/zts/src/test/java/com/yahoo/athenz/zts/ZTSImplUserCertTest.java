@@ -1059,4 +1059,23 @@ public class ZTSImplUserCertTest {
         zts.validServiceX509CertSignerKeyIds = new java.util.HashSet<>(java.util.Arrays.asList("key-id-1", "key-id-2"));
         assertEquals(zts.validateCertSignerKeyId("key-id-2"), "key-id-2");
     }
+
+    @Test
+    public void testValidateSshCertSignerKeyId() {
+        System.setProperty(ZTSConsts.ZTS_PROP_SSH_CERT_SIGNER_KEY_ID_LIST, "key-id-1,key-id-2");
+        try {
+            zts.loadConfigurationSettings();
+        } finally {
+            System.clearProperty(ZTSConsts.ZTS_PROP_SSH_CERT_SIGNER_KEY_ID_LIST);
+        }
+        assertEquals(zts.validateSshCertSignerKeyId("key-id-1"), "key-id-1");
+        assertEquals(zts.validateSshCertSignerKeyId("key-id-2"), "key-id-2");
+        assertNull(zts.validateSshCertSignerKeyId("unknown-key-id"));
+        assertNull(zts.validateSshCertSignerKeyId(""));
+        assertNull(zts.validateSshCertSignerKeyId(null));
+
+        zts.loadConfigurationSettings();
+        assertEquals(zts.validateSshCertSignerKeyId("unknown-key-id"), "unknown-key-id");
+        assertNull(zts.validateSshCertSignerKeyId(null));
+    }
 }

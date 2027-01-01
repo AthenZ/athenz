@@ -125,6 +125,7 @@ public final class ZTSConsts {
             "athenz.zts.external_member_cert_provider";
 
     public static final String ZTS_PROP_SVC_CERT_SIGNER_KEY_ID_LIST  = "athenz.zts.svc_cert_signer_key_id_list";
+    public static final String ZTS_PROP_SSH_CERT_SIGNER_KEY_ID_LIST  = "athenz.zts.ssh_cert_signer_key_id_list";
     public static final String ZTS_PROP_USER_CERT_SIGNER_KEY_ID_LIST = "athenz.zts.user_cert_signer_key_id_list";
     public static final String ZTS_PROP_USER_IDENTITY_TIMEOUT_REFRESH_INTERVAL = "athenz.zts.user_identity_timeout_refresh_interval";
 

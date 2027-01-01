@@ -110,8 +110,8 @@ Go Crypki (`theparanoids/crypki`) is a **signing service**. This module is a
 | | Go Crypki | Java `athenz-crypki` |
 |---|---|---|
 | Form | Standalone daemon (REST + gRPC v3) | In-process jar used by ZTS |
-| Callers | ZTS, SSHCA, and other HTTP/gRPC clients | ZTS `CertSigner` only |
-| Certificates | X.509 and SSH | X.509 only |
+| Callers | ZTS, SSHCA, and other HTTP/gRPC clients | ZTS `CertSigner` and `SSHSigner` |
+| Certificates | X.509 and SSH | X.509 and SSH |
 | Key custody | PKCS#11 / HSM inside the Go process | Pluggable: remote Go Crypki, KMS, or HSM |
 | HTTP API | Owns `/sig/x509-cert/keys/...` | Optional client of that API (`HttpCrypkiSigner`) |
 | Cloud KMS | Not in-tree | AWS/GCP clients in the existing cloud common modules |
@@ -128,7 +128,6 @@ Compatibility kept on purpose:
 
 Intentionally not ported:
 
-- SSH certificate minting
 - A Java clone of the Go HTTP/gRPC server (no v3 facade unless a non-ZTS
   caller appears)
 - Cloud SDK types inside `athenz-crypki` itself
@@ -163,3 +162,63 @@ AWS CloudHSM signing keys are label-only (no PKCS#11 certificate object).
 Put `cloudhsm-jce-*.jar` on the ZTS classpath so
 `AwsCloudHsmCrypkiSignerFactory` can load the key by label. SunPKCS11
 alone will not see those keys.
+
+## SSH certificates
+
+`CrypkiSSHSigner` issues OpenSSH host and user certificates in process. The
+CA key stays in the KMS or HSM. It is only used when one of these factories is
+configured; it is independent of the X.509 signer and its settings:
+
+| Backend | `athenz.zts.ssh_signer_factory_class` |
+|---|---|
+| AWS KMS | `io.athenz.server.aws.common.cert.impl.AwsKmsSSHSignerFactory` |
+| AWS CloudHSM (needs the CloudHSM JCE jar) | `io.athenz.server.aws.common.cert.impl.AwsCloudHsmSSHSignerFactory` |
+| GCP KMS | `io.athenz.server.gcp.common.cert.impl.GcpKmsSSHSignerFactory` |
+
+Settings:
+
+- `athenz.crypki.ssh.key_map_path` (**required**). JSON file with the CA keys for each certificate type:
+  ```
+  {
+    "host": { "default": "<key>", "<sshCertSignerKeyId>": "<key>" },
+    "user": { "default": "<key>" }
+  }
+  ```
+  `<key>` is an AWS key ARN, UUID or alias, a full GCP CryptoKeyVersion name, or a CloudHSM label. `default` is used when the domain or service has no `sshCertSignerKeyId`. An id without an entry is rejected.
+  An id sent by the client in an instance register or refresh request is only used if neither the domain nor the service has one, and it is listed in `athenz.zts.ssh_cert_signer_key_id_list`. Otherwise it is ignored. The list applies to both host and user certificates, so do not include an id if clients must not choose that CA.
+- `athenz.crypki.ssh.user_cert_expiry_mins` (default 720, 12 hours)
+- `athenz.crypki.ssh.host_cert_expiry_mins` (default 10080, 7 days)
+- `athenz.crypki.ssh.host_key_id_suffix` (default empty). Appended to the key id of host certificates.
+- `athenz.crypki.ssh.user_key_id_hw_key` (default false). Value of `isHWKey` in the key id of user certificates. ZTS does not verify where the private key is, so only set it to true if the hosts require it and all user keys are hardware backed or treated as such.
+- `athenz.crypki.ssh.authz_resource_prefix` (default `aws.`)
+- `athenz.crypki.ssh.user_authz_domain` (no default). Domain with the policies that control who can request which user. User certificates are denied without it.
+- `athenz.crypki.ssh.request_authorizer_class` (default `DefaultSSHRequestAuthorizer`)
+- `athenz.crypki.hsm.pin_path` (CloudHSM only)
+
+CA keys can be RSA (PKCS#1 v1.5) or EC P-256, P-384 and P-521. The KMS
+permissions are the same as for X.509: sign and get public key. All keys in the
+map are loaded at startup, and ZTS does not start if one of them is missing or
+not supported. The sign permission is only checked by the first signature.
+
+Authorization: the default authorizer requires the `ssh_request` action on
+`<user authz domain>:aws.ssh_user.<user>` for each user in the request, or on
+`<principal domain>:aws.ssh_host.<service>` for a host that has an SSH
+certificate record. A user name such as `root` is valid on every host that
+trusts the CA, so only CA operators should administer the user authz domain.
+The record only has the certificate principals and not the `keyIdPrincipals`
+of the request. Start with an empty SSH record store when switching to this
+signer from another one; hosts are added back on their next refresh. Host certificates requested during an instance register or
+refresh are validated by ZTS instead. For other rules implement
+`SSHRequestAuthorizer`, which can also change the principals and sources.
+
+Request handling:
+
+- Legacy ssh `csr` values are converted by ZTS into certificate request data. The principals of a host csr must pass the same checks as those in a certificate request, otherwise the request fails.
+- IP addresses in a host certificate must be attested: the private IP address from the provider or the client IP address of the request. This does not depend on `athenz.zts.ssh_cert_validate_ip`.
+- DNS names in a host certificate that are not attested by the provider, for example the `<service>.<domain>.<cloud domain>` names added by SIA, are validated by the hostname resolver. Without `athenz.zts.hostname_resolver_factory_class` only requests with attested principals are accepted.
+- The requester in the key id is the authenticated principal, or the service of the instance during a register or refresh. The IP address in the key id is the client IP address that ZTS has seen. The `requestor`, `origin`, `transId` and `keyIdPrincipals` in the request are ignored: the key id has the certificate principals and a transaction id set by the signer. In the key id of host certificates any character other than letters, digits and `._:/@-` is replaced with `_`.
+- User names are converted to lower case before they are authorized and signed.
+- A public key and at least one principal are required. Key pairs are never generated and `touchPublicKey` is rejected.
+- For user certificates `sources` becomes the `source-address` option. It must only have IP addresses and CIDR blocks. `command` becomes `force-command`, and such a certificate does not allow agent, port or X11 forwarding, or running `~/.ssh/rc`. Host certificates support neither.
+- `destinations`, `caPubKeyAlgo` and `clientInfo` are ignored.
+- ZTS caches the CA public keys, so changing a CA key requires a restart.

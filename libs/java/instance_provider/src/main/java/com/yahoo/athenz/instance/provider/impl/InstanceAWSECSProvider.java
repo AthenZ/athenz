@@ -17,6 +17,7 @@ package com.yahoo.athenz.instance.provider.impl;
 
 import com.yahoo.athenz.auth.KeyStore;
 import com.yahoo.athenz.common.server.util.config.dynamic.DynamicConfigLong;
+import com.yahoo.athenz.instance.provider.InstanceConfirmation;
 import com.yahoo.rdl.Struct;
 
 import javax.net.ssl.*;
@@ -50,5 +51,15 @@ public class InstanceAWSECSProvider extends InstanceAWSProvider {
         
         final String instanceId = info.getTaskid();
         return (instanceId == null || instanceId.isEmpty()) ? reqInstanceId : instanceId;
+    }
+
+    @Override
+    protected void setConfirmationAttributes(InstanceConfirmation confirmation, boolean instanceDocumentCreds,
+            final String privateIp, final String instanceId) {
+
+        // the task id is not part of the signed document so it is not an attested
+        // ssh principal. ZTS validates it like any other requested host name
+
+        super.setConfirmationAttributes(confirmation, instanceDocumentCreds, privateIp, "");
     }
 }

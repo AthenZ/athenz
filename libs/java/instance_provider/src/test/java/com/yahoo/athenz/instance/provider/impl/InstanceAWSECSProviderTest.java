@@ -20,6 +20,7 @@ import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.fail;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.testng.annotations.AfterMethod;
@@ -115,5 +116,15 @@ public class InstanceAWSECSProviderTest {
         
         data.setTaskid("task1234");
         assertEquals(provider.getInstanceId(data, doc, "id-1234"), "task1234");
+    }
+
+    @Test
+    public void testInstanceIdIsNotAttestedSshPrincipal() {
+        for (String instanceId : List.of("776b2c2e6bfb4328bd04204536cfb7f2", "i-1234", "host1.athenz.io")) {
+            InstanceConfirmation confirmation = new InstanceConfirmation();
+            new InstanceAWSECSProvider().setConfirmationAttributes(confirmation, true, "10.1.2.3", instanceId);
+            assertEquals(confirmation.getAttributes(), Map.of(InstanceProvider.ZTS_CERT_SSH, "true",
+                    InstanceProvider.ZTS_INSTANCE_PRIVATE_IP, "10.1.2.3"));
+        }
     }
 }
