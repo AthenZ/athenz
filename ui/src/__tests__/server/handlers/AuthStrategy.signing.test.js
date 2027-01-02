@@ -1,3 +1,4 @@
+/** @jest-environment node */
 /*
  * Copyright The Athenz Authors
  *
@@ -12,9 +13,6 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
- */
-/**
- * @jest-environment node
  */
 'use strict';
 
@@ -102,9 +100,19 @@ function getAuthCookie(res) {
 }
 
 describe('AuthStrategy token header signing', () => {
+    const servers = [];
     let app;
 
-    beforeAll(() => {
+    // one server per app, supertest otherwise opens a new one per request
+    const listen = (expressApp) =>
+        new Promise((resolve) => {
+            const server = expressApp.listen(0, '127.0.0.1', () =>
+                resolve(server)
+            );
+            servers.push(server);
+        });
+
+    beforeAll(async () => {
         const files = {
             [`keys/${UI_SERVICE}.pem`]: uiKeys.privateKey,
             [`keys/${UI_SERVICE}_pub.pem`]: uiKeys.publicKey,
@@ -121,14 +129,24 @@ describe('AuthStrategy token header signing', () => {
         });
         jest.spyOn(console, 'error').mockImplementation(() => {});
 
-        app = express();
-        app.use(cookieParser());
-        app.use(cookieSession({ name: 'session', secret: 'unit-test' }));
-        require('../../../server/handlers/passportAuth').auth(app, config, {});
-        app.get('*', (req, res) => res.status(200).send(req.username || ''));
+        const expressApp = express();
+        expressApp.use(cookieParser());
+        expressApp.use(cookieSession({ name: 'session', secret: 'unit-test' }));
+        require('../../../server/handlers/passportAuth').auth(
+            expressApp,
+            config,
+            {}
+        );
+        expressApp.get('*', (req, res) =>
+            res.status(200).send(req.username || '')
+        );
+        app = await listen(expressApp);
     });
 
-    afterAll(() => {
+    afterAll(async () => {
+        await Promise.all(
+            servers.map((server) => new Promise((done) => server.close(done)))
+        );
         jest.restoreAllMocks();
     });
 
@@ -162,9 +180,10 @@ describe('AuthStrategy token header signing', () => {
             {}
         );
         mixedCaseApp.get('*', (req, res) => res.sendStatus(200));
+        const mixedCaseServer = await listen(mixedCaseApp);
 
         for (const domain of ['user', 'USER']) {
-            const res = await request(mixedCaseApp)
+            const res = await request(mixedCaseServer)
                 .get('/login')
                 .set('token', userToken({ domain }));
             const principal = zmsAuthenticate(getAuthCookie(res));
