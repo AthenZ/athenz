@@ -192,6 +192,7 @@ public class ZTSImplTokenExchangeExpiryTest {
 
     private Principal createPrincipal(AccessTokenRequest request, boolean delegation) {
         Principal principal = Mockito.mock(Principal.class);
+        Mockito.when(principal.getRoles()).thenReturn(null);
         Mockito.when(principal.getFullName()).thenReturn("client.api");
         if (delegation) {
             OAuth2Token actorToken = Mockito.mock(OAuth2Token.class);
@@ -325,6 +326,7 @@ public class ZTSImplTokenExchangeExpiryTest {
     @Test(dataProvider = "jwtSubjectExpiries")
     public void testPostAccessTokenRequestJwtSubjectExpiry(String jwtType, int subjectLifetime, boolean limitedBySubject) {
         Principal principal = Mockito.mock(Principal.class);
+        Mockito.when(principal.getRoles()).thenReturn(null);
         Mockito.when(principal.getFullName()).thenReturn("client.api");
         RsrcCtxWrapper context = createResourceContext(principal);
         setupRequest(context);

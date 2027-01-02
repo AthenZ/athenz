@@ -58,6 +58,8 @@ import com.yahoo.rdl.Struct;
 import com.yahoo.rdl.Timestamp;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.GeneralName;
 import org.jspecify.annotations.NonNull;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -6895,10 +6897,13 @@ public class ZTSImplAccessTokenTest {
     @Test
     public void testProcessAccessTokenDelegationRequestCertBoundActorTokenNoProof() {
 
-        // the check only applies to the DPoP binding of the actor token
-
-        AccessTokenResponse response = processDPoPActorTokenDelegation(Map.of("x5t#S256", "cert-hash"), null);
-        assertEquals(response.getToken_type(), "Bearer");
+        try {
+            processDPoPActorTokenDelegation(Map.of("x5t#S256", "cert-hash"), null);
+            fail("certificate-bound actor token must not be accepted without the certificate");
+        } catch (ResourceException ex) {
+            assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+            assertTrue(ex.getMessage().contains("Client certificate does not match actor token cnf.x5t#S256"));
+        }
     }
 
     @Test
@@ -9340,5 +9345,205 @@ public class ZTSImplAccessTokenTest {
         assertNotNull(claimSet.getClaim("act"));
 
         cloudStore.close();
+    }
+
+    // authenticate a certificate with the given cn through the certificate authority.
+    // for role certificates the service identity is included in the principal uri
+
+    private Principal authenticateCertificate(final String cn, final String principalName) throws Exception {
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair keyPair = generator.generateKeyPair();
+
+        GeneralName[] sanArray = new GeneralName[]{
+                new GeneralName(GeneralName.uniformResourceIdentifier, "athenz://principal/" + principalName)
+        };
+        final String csr = Crypto.generateX509CSR(keyPair.getPrivate(), keyPair.getPublic(), "CN=" + cn, sanArray);
+        PrivateKey caKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        X509Certificate cert = Crypto.generateX509Certificate(Crypto.getPKCS10CertRequest(csr), caKey,
+                new X500Name("CN=athenz-test-ca"), 60, false);
+
+        CertificateAuthority authority = new CertificateAuthority();
+        authority.initialize();
+        StringBuilder errMsg = new StringBuilder();
+        Principal principal = authority.authenticate(new X509Certificate[]{cert}, errMsg);
+        assertNotNull(principal, errMsg.toString());
+        assertEquals(principal.getFullName(), principalName);
+        return principal;
+    }
+
+    @DataProvider(name = "roleCertificateExchangeFlows")
+    public Object[][] roleCertificateExchangeFlows() {
+        return new Object[][] {
+                { "jag-issue", "user_domain.proxy-user1" },
+                { "jag-exchange", "coretech.jwt" },
+                { "impersonation", "user_domain.proxy-user1" },
+                { "delegation", "user_domain.proxy-user1" }
+        };
+    }
+
+    @Test(dataProvider = "roleCertificateExchangeFlows")
+    public void testTokenExchangeRoleCertificateRejected(final String flow, final String client) throws Exception {
+
+        System.setProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY, "src/test/resources/unit_test_zts_at_private.pem");
+        CloudStore cloudStore = new CloudStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, store);
+        System.setProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY, "src/test/resources/unit_test_zts_private.pem");
+
+        PrivateKey tokenKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        ztsImpl.tokenConfigOptions.setJwtIDTProcessor(createIDTokenProcessor());
+        ztsImpl.tokenConfigOptions.setJwtJAGProcessor(createJAGProcessor());
+        ztsImpl.tokenConfigOptions.setPublicKeyProvider(getServerPublicKeyProvider(tokenKey));
+        ztsImpl.tokenConfigOptions.setOauth2Issuers(Set.of("https://athenz.io:4443/zts/v1", ztsImpl.ztsOAuthIssuer));
+
+        for (String domainName : List.of("coretech", "sourcedomain", "targetdomain")) {
+            store.processSignedDomain(createSignedDomain(domainName, "weather", "storage", true), false);
+        }
+
+        // the service identity is authorized for all exchange operations
+
+        addJAGExchangePolicy("coretech", client, "writers");
+        addTokenSourceExchangePolicy("sourcedomain", "targetdomain", client);
+        addTokenTargetExchangePolicy("targetdomain", "sourcedomain", client, "writers");
+
+        final long expiryTime = System.currentTimeMillis() / 1000 + 3600;
+        final String exchangeRequest = "grant_type=urn:ietf:params:oauth:grant-type:token-exchange";
+        final String accessTokenType = "urn:ietf:params:oauth:token-type:access_token";
+        String tokenRequest;
+        switch (flow) {
+            case "jag-issue":
+                tokenRequest = exchangeRequest
+                        + "&requested_token_type=urn:ietf:params:oauth:token-type:id-jag"
+                        + "&subject_token=" + createIdToken(tokenKey, "0", "user_domain.user", client, expiryTime)
+                        + "&subject_token_type=urn:ietf:params:oauth:token-type:id_token"
+                        + "&audience=https://athenz.io&scope=coretech:role.writers";
+                break;
+            case "jag-exchange":
+                tokenRequest = "grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion="
+                        + createJagToken(tokenKey, "0", "user_domain.user", client, "coretech:role.writers",
+                                ztsImpl.ztsOAuthIssuer, expiryTime);
+                break;
+            default:
+                tokenRequest = exchangeRequest
+                        + "&requested_token_type=" + accessTokenType
+                        + "&subject_token=" + createAccessToken(tokenKey, "0", "user_domain.user", "sourcedomain",
+                                List.of("targetdomain:role.writers"), client, null, expiryTime)
+                        + "&subject_token_type=" + accessTokenType
+                        + "&audience=targetdomain&scope=targetdomain:role.writers";
+                if ("delegation".equals(flow)) {
+                    tokenRequest += "&actor_token=" + createActorToken(tokenKey, "0", client, "targetdomain", expiryTime)
+                            + "&actor_token_type=" + accessTokenType;
+                }
+                break;
+        }
+
+        // the request is successful with the service identity certificate
+
+        Principal servicePrincipal = authenticateCertificate(client, client);
+        assertNull(servicePrincipal.getRoles());
+        AccessTokenResponse response = ztsImpl.postAccessTokenRequest(createResourceContext(servicePrincipal), tokenRequest);
+        assertNotNull(response.getAccess_token());
+
+        // and must be rejected with a role certificate issued to the same service,
+        // whether the certificate is for an unrelated role or the requested role
+
+        for (String roleName : List.of("weather:role.unrelated", "coretech:role.writers", "targetdomain:role.writers")) {
+            Principal rolePrincipal = authenticateCertificate(roleName, client);
+            assertEquals(rolePrincipal.getRoles(), List.of(roleName));
+            try {
+                ztsImpl.postAccessTokenRequest(createResourceContext(rolePrincipal), tokenRequest);
+                fail("role certificate accepted for " + flow);
+            } catch (ResourceException ex) {
+                assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+                assertTrue(ex.getMessage().contains("Role Identity not authorized for request"), ex.getMessage());
+            }
+        }
+
+        cloudStore.close();
+    }
+
+    @Test
+    public void testDelegationActorTokenIssuedToRoleCertificateRejected() throws Exception {
+
+        System.setProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY, "src/test/resources/unit_test_zts_at_private.pem");
+        CloudStore cloudStore = new CloudStore();
+        ZTSImpl ztsImpl = new ZTSImpl(cloudStore, store);
+        System.setProperty(FilePrivateKeyStore.ATHENZ_PROP_PRIVATE_KEY, "src/test/resources/unit_test_zts_private.pem");
+
+        // actor tokens are issued and signed by the server in this test
+
+        ServerPrivateKey serverKey = getServerPrivateKey(ztsImpl, ztsImpl.keyAlgoForJsonWebObjects);
+        ztsImpl.tokenConfigOptions.setJwtIDTProcessor(createIDTokenProcessor());
+        ztsImpl.tokenConfigOptions.setPublicKeyProvider(getServerPublicKeyProvider(serverKey.getKey()));
+        ztsImpl.tokenConfigOptions.setOauth2Issuers(Set.of(ztsImpl.ztsOAuthIssuer));
+
+        for (String domainName : List.of("coretech", "sourcedomain", "targetdomain")) {
+            store.processSignedDomain(createSignedDomain(domainName, "weather", "storage", true), false);
+        }
+        final String client = "coretech.jwt";
+        addTokenTargetExchangePolicy("targetdomain", "sourcedomain", client, "writers");
+
+        PrivateKey tokenKey = Crypto.loadPrivateKey(new File("src/test/resources/unit_test_zts_private_ec.pem"));
+        final String accessTokenType = "urn:ietf:params:oauth:token-type:access_token";
+        final String delegationRequest = "grant_type=urn:ietf:params:oauth:grant-type:token-exchange"
+                + "&requested_token_type=" + accessTokenType
+                + "&subject_token=" + createAccessToken(tokenKey, "0", "user_domain.user", "sourcedomain",
+                        List.of("targetdomain:role.writers"), client, null, System.currentTimeMillis() / 1000 + 3600)
+                + "&subject_token_type=" + accessTokenType
+                + "&audience=targetdomain&scope=targetdomain:role.writers"
+                + "&actor_token_type=" + accessTokenType + "&actor_token=";
+        final String actorTokenRequest = "grant_type=client_credentials&scope=coretech:role.writers";
+
+        // an actor token issued to the service certificate is accepted with the same certificate
+
+        Principal servicePrincipal = authenticateCertificate(client, client);
+        final String serviceToken = ztsImpl.postAccessTokenRequest(createResourceContext(servicePrincipal),
+                actorTokenRequest).getAccess_token();
+        assertNotNull(ztsImpl.postAccessTokenRequest(createResourceContext(servicePrincipal),
+                delegationRequest + serviceToken).getAccess_token());
+
+        // a role certificate can obtain a token for its own role, but that token must not
+        // be accepted as an actor token without a certificate, with the role certificate
+        // or with some other service certificate
+
+        Principal rolePrincipal = authenticateCertificate("coretech:role.writers", client);
+        final String roleToken = ztsImpl.postAccessTokenRequest(createResourceContext(rolePrincipal),
+                actorTokenRequest).getAccess_token();
+        final String bindingError = "Client certificate does not match actor token cnf.x5t#S256";
+        assertDelegationRejected(ztsImpl, null, delegationRequest + roleToken, bindingError);
+        assertDelegationRejected(ztsImpl, rolePrincipal, delegationRequest + roleToken,
+                "Role Identity not authorized for request");
+        assertDelegationRejected(ztsImpl, servicePrincipal, delegationRequest + roleToken, bindingError);
+
+        // id tokens are not bound to a certificate, so they're only issued to the service
+        // certificate. otherwise, the role certificate could use one as an actor token
+
+        final String idTokenRequest = "grant_type=client_credentials"
+                + "&scope=openid coretech:service.storage coretech:role.writers";
+        assertNotNull(ztsImpl.postAccessTokenRequest(createResourceContext(servicePrincipal),
+                idTokenRequest).getId_token());
+        try {
+            final String roleIdToken = ztsImpl.postAccessTokenRequest(createResourceContext(rolePrincipal),
+                    idTokenRequest).getId_token();
+            ztsImpl.postAccessTokenRequest(createResourceContext(null), delegationRequest + roleIdToken);
+            fail("id token issued to role certificate accepted as actor token");
+        } catch (ResourceException ex) {
+            assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+            assertTrue(ex.getMessage().contains("Role Identity not authorized for request"), ex.getMessage());
+        }
+
+        cloudStore.close();
+    }
+
+    private void assertDelegationRejected(ZTSImpl ztsImpl, Principal principal, final String tokenRequest,
+            final String expectedError) {
+        try {
+            ztsImpl.postAccessTokenRequest(createResourceContext(principal), tokenRequest);
+            fail("delegation request accepted");
+        } catch (ResourceException ex) {
+            assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+            assertTrue(ex.getMessage().contains(expectedError), ex.getMessage());
+        }
     }
 }

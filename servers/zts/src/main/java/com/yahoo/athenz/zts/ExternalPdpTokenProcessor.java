@@ -474,6 +474,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
             case ACCESS_TOKEN_EXCHANGE:
                 TokenIssuancePolicy.disallowAuthorizedServicePrincipal(principal.getAuthorizedService(), "token exchange",
                         caller, principalDomain, errors);
+                TokenIssuancePolicy.validatePrincipalNotRoleIdentity(principal, caller, errors);
                 if (accessTokenRequest.getActorTokenObj() != null) {
                     return processDelegation(ctx, principal, accessTokenRequest, principalDomain, caller, pr);
                 }
@@ -822,6 +823,9 @@ public class ExternalPdpTokenProcessor implements Closeable {
                 principalDomain, caller, tokenConfig.getAuthorizedProxyUsers(), services.validator, errors);
 
         AccessTokenScope tokenScope = new AccessTokenScope(accessTokenRequest.getScope(), principalDomain);
+        if (tokenScope.isOpenIdScope()) {
+            TokenIssuancePolicy.validatePrincipalNotRoleIdentity(principal, caller, errors);
+        }
 
         Set<String> scopeDomainNames = tokenScope.getDomainNames();
         if (scopeDomainNames.size() > 1 && StringUtil.isEmpty(accessTokenRequest.getAudience())) {
@@ -1228,6 +1232,8 @@ public class ExternalPdpTokenProcessor implements Closeable {
                     caller, ZTSConsts.ZTS_UNKNOWN_DOMAIN, principalDomain);
         }
 
+        TokenIssuancePolicy.validateActorTokenCertificateBinding(actorToken, principal, caller, principalDomain, errors);
+
         final String actor = accessTokenRequest.getActor();
         if (actor != null) {
             validate(actor, TYPE_SERVICE_NAME, principalDomain, caller);
@@ -1287,6 +1293,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
 
         TokenIssuancePolicy.disallowAuthorizedServicePrincipal(principal.getAuthorizedService(), "jag request",
                 caller, principalDomain, errors);
+        TokenIssuancePolicy.validatePrincipalNotRoleIdentity(principal, caller, errors);
 
         TokenIssuancePolicy.validateTokenAudienceNotRoleOrGroup(accessTokenRequest.getAudience(), principalDomain, caller, errors);
 
@@ -1446,6 +1453,7 @@ public class ExternalPdpTokenProcessor implements Closeable {
 
         TokenIssuancePolicy.disallowAuthorizedServicePrincipal(principal.getAuthorizedService(), "jag token exchange",
                 caller, clientPrincipalDomain, errors);
+        TokenIssuancePolicy.validatePrincipalNotRoleIdentity(principal, caller, errors);
 
         AccessToken jagToken = accessTokenRequest.getJagTokenObj();
 
