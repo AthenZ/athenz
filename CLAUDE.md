@@ -122,7 +122,7 @@ The project uses RDL (REST Description Language) for API definition and code gen
 ## Development Workflow
 
 1. **Local Development**: Use Docker setup in `docker/` for full local environment
-2. **UI Development**: Use `docker/prepare-ui-dev-env.sh` for UI-focused development
+2. **UI Development**: Run `make prepare-ui-dev-env` in `docker/` for UI-focused development
 3. **Testing**: Always run tests before committing (`mvn test` for Java, `npm test` for UI)
 4. **Code Style**: Checkstyle enforced for Java, Prettier for JavaScript/React
 5. **Documentation**: Update relevant README files when adding new components
