@@ -823,6 +823,9 @@ public class ExternalPdpTokenProcessor implements Closeable {
                 principalDomain, caller, tokenConfig.getAuthorizedProxyUsers(), services.validator, errors);
 
         AccessTokenScope tokenScope = new AccessTokenScope(accessTokenRequest.getScope(), principalDomain);
+        if (tokenScope.isOpenIdScope()) {
+            TokenIssuancePolicy.validatePrincipalNotRoleIdentity(principal, caller, errors);
+        }
 
         Set<String> scopeDomainNames = tokenScope.getDomainNames();
         if (scopeDomainNames.size() > 1 && StringUtil.isEmpty(accessTokenRequest.getAudience())) {

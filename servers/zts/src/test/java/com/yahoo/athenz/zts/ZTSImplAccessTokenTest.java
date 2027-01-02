@@ -9516,6 +9516,23 @@ public class ZTSImplAccessTokenTest {
                 "Role Identity not authorized for request");
         assertDelegationRejected(ztsImpl, servicePrincipal, delegationRequest + roleToken, bindingError);
 
+        // id tokens are not bound to a certificate, so they're only issued to the service
+        // certificate. otherwise, the role certificate could use one as an actor token
+
+        final String idTokenRequest = "grant_type=client_credentials"
+                + "&scope=openid coretech:service.storage coretech:role.writers";
+        assertNotNull(ztsImpl.postAccessTokenRequest(createResourceContext(servicePrincipal),
+                idTokenRequest).getId_token());
+        try {
+            final String roleIdToken = ztsImpl.postAccessTokenRequest(createResourceContext(rolePrincipal),
+                    idTokenRequest).getId_token();
+            ztsImpl.postAccessTokenRequest(createResourceContext(null), delegationRequest + roleIdToken);
+            fail("id token issued to role certificate accepted as actor token");
+        } catch (ResourceException ex) {
+            assertEquals(ex.getCode(), ResourceException.FORBIDDEN);
+            assertTrue(ex.getMessage().contains("Role Identity not authorized for request"), ex.getMessage());
+        }
+
         cloudStore.close();
     }
 

@@ -29,6 +29,7 @@ scope : list of scopes/roles requested in the access token. The caller
         service name (e.g. <domain-name>:service.<service-name>). The domain
         name in id token request must match the domain name in the access token
         scope. ID token requests do not support multiple scope domains.
+        ID tokens cannot be requested with a role certificate.
 audience : optional audience domain for the access token. This value is
            required when the scope includes more than one domain. If specified,
            it must be one of the domains in the requested scope.

@@ -4137,6 +4137,13 @@ public class ZTSImpl implements ZTSHandler {
 
         AccessTokenScope tokenScope = new AccessTokenScope(accessTokenRequest.getScope(), principalDomain);
 
+        // id tokens identify the service and are not bound to the certificate
+        // so, same as the id token endpoint, we require a service identity
+
+        if (tokenScope.isOpenIdScope()) {
+            validatePrincipalNotRoleIdentity(principal, caller);
+        }
+
         // before using any of our values let's validate that they
         // match our schema
 

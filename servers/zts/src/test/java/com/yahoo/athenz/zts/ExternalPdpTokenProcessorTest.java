@@ -1646,6 +1646,21 @@ public class ExternalPdpTokenProcessorTest {
         }
     }
 
+    @Test
+    public void testStandardOpenIdScopeRoleIdentityRejected() {
+        SimplePrincipal client = (SimplePrincipal) SimplePrincipal.create("coretech", "api", "creds", 0, null);
+        client.setRoles(List.of("coretech:role.readers"));
+        AccessTokenRequest request = Mockito.mock(AccessTokenRequest.class);
+        Mockito.when(request.getRequestType()).thenReturn(RequestType.ACCESS_TOKEN);
+        Mockito.when(request.getGrantType()).thenReturn("client_credentials");
+        Mockito.when(request.getScope()).thenReturn("openid coretech:service.api coretech:role.readers");
+
+        for (ExternalPdpMode mode : List.of(ExternalPdpMode.FILTER, ExternalPdpMode.AUTHORITATIVE)) {
+            enable(mode);
+            assertRoleIdentityRejected(client, request, "coretech");
+        }
+    }
+
     private void assertRoleIdentityRejected(Principal principal, AccessTokenRequest request, String principalDomain) {
         try {
             processor.process(context(principal, "coretech"), principal, request, principalDomain, "api");
