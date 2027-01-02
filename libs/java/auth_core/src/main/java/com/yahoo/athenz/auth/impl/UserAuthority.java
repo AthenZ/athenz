@@ -131,6 +131,24 @@ public class UserAuthority implements Authority {
         final String username = decodedCreds.substring(0, idx);
         final String password = decodedCreds.substring(idx + 1);
 
+        // depending on its configuration, the pam stack may accept empty
+        // passwords so we need to reject those requests ourselves
+
+        if (username.isEmpty() || password.isEmpty()) {
+            errMsg.append("UserAuthority:authenticate: empty username or password");
+            LOG.error(errMsg.toString());
+            return null;
+        }
+
+        // native code treats the nul character as the end of the string so a
+        // value that is not empty here could still be processed as an empty one
+
+        if (decodedCreds.indexOf('\0') != -1) {
+            errMsg.append("UserAuthority:authenticate: invalid character in credentials");
+            LOG.error(errMsg.toString());
+            return null;
+        }
+
         // we need to catch all exceptions here and just return
         // failure to allow other authorities to handle authentication
         // if necessary

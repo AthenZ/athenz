@@ -19,12 +19,17 @@ import static org.mockito.Mockito.*;
 import static org.testng.Assert.*;
 import com.yahoo.athenz.auth.Principal;
 
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import javax.naming.AuthenticationException;
 import javax.naming.AuthenticationNotSupportedException;
 import javax.naming.NamingException;
+import javax.naming.directory.DirContext;
 import javax.naming.directory.InitialDirContext;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 public class LDAPAuthorityTest {
 
@@ -192,6 +197,73 @@ public class LDAPAuthorityTest {
         assertNull(principal);
 
         resetProperties();
+    }
+
+    private static String basicCreds(final String value) {
+        return "Basic " + Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @DataProvider
+    public Object[][] emptyCredentials() {
+        return new Object[][] {{"testuser:"}, {":testpwd"}, {":"}};
+    }
+
+    @Test(dataProvider = "emptyCredentials")
+    public void testLDAPAuthorityEmptyCredentials(final String credentials) throws NamingException {
+
+        // the directory server accepts every bind request
+
+        LDAPAuthority authority = spy(new LDAPAuthority());
+        authority.initialize();
+        doReturn(mock(DirContext.class)).when(authority).getDirContext(anyString(), anyString());
+
+        StringBuilder authErrMsg = new StringBuilder();
+        assertNull(authority.authenticate(basicCreds(credentials), "", "", authErrMsg));
+        assertEquals(authErrMsg.toString(), "LDAPAuthority: authenticate: empty username or password");
+        verify(authority, never()).getDirContext(anyString(), anyString());
+    }
+
+    @DataProvider
+    public Object[][] nulCredentials() {
+        return new Object[][] {{"testuser:\0"}, {"testuser:\0testpwd"}, {"testuser:testpwd\0"}, {"testuser\0x:testpwd"}, {"\0:testpwd"}};
+    }
+
+    @Test(dataProvider = "nulCredentials")
+    public void testLDAPAuthorityNulCredentials(final String credentials) throws NamingException {
+
+        LDAPAuthority authority = spy(new LDAPAuthority());
+        authority.initialize();
+        doReturn(mock(DirContext.class)).when(authority).getDirContext(anyString(), anyString());
+
+        StringBuilder authErrMsg = new StringBuilder();
+        assertNull(authority.authenticate(basicCreds(credentials), "", "", authErrMsg));
+        assertEquals(authErrMsg.toString(), "LDAPAuthority: authenticate: invalid character in credentials");
+        verify(authority, never()).getDirContext(anyString(), anyString());
+    }
+
+    @DataProvider
+    public Object[][] bindNames() {
+        return new Object[][] {
+            {"testuser", "cn=testuser,o=Athenz"},
+            {"test.user-1_a", "cn=test.user-1_a,o=Athenz"},
+            {"testuser,ou=other", "cn=testuser\\,ou\\=other,o=Athenz"},
+            {"testuser+uid=other", "cn=testuser\\+uid\\=other,o=Athenz"}
+        };
+    }
+
+    @Test(dataProvider = "bindNames")
+    public void testLDAPAuthorityBindNameEscaped(final String username, final String expectedDN) throws NamingException {
+
+        LDAPAuthority authority = spy(new LDAPAuthority());
+        authority.initialize();
+        doReturn(mock(DirContext.class)).when(authority).getDirContext(anyString(), anyString());
+
+        // the password may contain the separator character
+
+        Principal ldapPrincipal = authority.authenticate(basicCreds(username + ":test:pwd"), "", "", new StringBuilder());
+        assertNotNull(ldapPrincipal);
+        assertEquals(ldapPrincipal.getName(), username);
+        verify(authority).getDirContext(expectedDN, "test:pwd");
     }
 
     public void setProperties() {

@@ -27,6 +27,7 @@ import javax.naming.Context;
 import javax.naming.NamingException;
 import javax.naming.directory.DirContext;
 import javax.naming.directory.InitialDirContext;
+import javax.naming.ldap.Rdn;
 import java.util.Base64;
 import java.util.Hashtable;
 
@@ -102,7 +103,27 @@ public class LDAPAuthority implements Authority {
 
         final String username = decodedCreds.substring(0, idx);
         final String password = decodedCreds.substring(idx + 1);
-        final String finalDN = "cn=" + username + "," + baseDN;
+
+        // a simple bind with a name and an empty password is an unauthenticated
+        // bind (RFC 4513, section 5.1.2). The directory server may report success
+        // without verifying the user so we must never send such a request
+
+        if (username.isEmpty() || password.isEmpty()) {
+            errMsg.append("LDAPAuthority: authenticate: empty username or password");
+            LOG.error(errMsg.toString());
+            return null;
+        }
+
+        // native code treats the nul character as the end of the string so a
+        // value that is not empty here could still be processed as an empty one
+
+        if (decodedCreds.indexOf('\0') != -1) {
+            errMsg.append("LDAPAuthority: authenticate: invalid character in credentials");
+            LOG.error(errMsg.toString());
+            return null;
+        }
+
+        final String finalDN = "cn=" + Rdn.escapeValue(username) + "," + baseDN;
 
         try {
             DirContext ctx = getDirContext(finalDN, password);

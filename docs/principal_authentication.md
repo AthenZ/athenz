@@ -179,3 +179,6 @@ property of the LDAP server needs to be provided. An example of base dn is:
  ```
  LDAP Server Base DN: dc=example,dc=com
  ```
+
+Requests with an empty username or password are always rejected without contacting
+the LDAP server.
